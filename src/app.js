@@ -32,6 +32,17 @@ const store = {
   del(key) { try { localStorage.removeItem(key); } catch {} },
 };
 
+// true when this PC already used the app before this launch (so a new version = an update)
+const hadUsedBefore = localStorage.getItem("settings") !== null;
+
+// Shown once after updating. Newest first; add an entry with every release.
+const CHANGELOG = {
+  "0.2.1": [
+    "This What's new card, shown once after every update",
+    "Updates now arrive automatically, no more reinstalling",
+  ],
+};
+
 const settings = Object.assign(
   { clientId: "e00e1e4f136e47569601afd3c9d04cde", openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true },
   store.get("settings", {})
@@ -266,6 +277,15 @@ listen("update-progress", (e) => {
   const [got, total] = e.payload || [];
   if (total) $("btnUpdate").textContent = `Downloading ${Math.min(100, Math.round((got / total) * 100))}%`;
 });
+
+function showWhatsNew(version) {
+  const items = CHANGELOG[version] || ["Bug fixes and improvements"];
+  $("wnTitle").textContent = `Md's Music v${version}`;
+  const list = $("wnList");
+  list.replaceChildren();
+  for (const t of items) { const li = document.createElement("li"); li.textContent = t; list.append(li); }
+  $("whatsNew").classList.add("open");
+}
 
 // ---------- devices ----------
 async function pickDevice() {
@@ -1536,6 +1556,8 @@ function bindUI() {
   $("btnShare").addEventListener("click", shareCurrent);
   $("btnDiag").addEventListener("click", runDiagnostics);
   $("btnUpdate").addEventListener("click", installUpdate);
+  $("btnWnClose").addEventListener("click", () => $("whatsNew").classList.remove("open"));
+  $("whatsNew").addEventListener("click", (e) => { if (e.target.id === "whatsNew") $("whatsNew").classList.remove("open"); });
   $("btnCheckUpdate").addEventListener("click", async () => {
     await checkForUpdate({ manual: true });
     if (pendingUpdate) installUpdate();
@@ -1601,7 +1623,12 @@ renderAccount();
 renderPlayer();
 requestAnimationFrame(tickProgress);
 requestAnimationFrame(moveTabIndicator);
-invoke("app_version").then((v) => ($("appVersion").textContent = "v" + v)).catch(() => {});
+invoke("app_version").then((v) => {
+  $("appVersion").textContent = "v" + v;
+  const seen = store.get("lastSeenVersion", null);
+  store.set("lastSeenVersion", v);
+  if (v !== seen && (seen || hadUsedBefore)) showWhatsNew(v);
+}).catch(() => {});
 // check shortly after start, then every 6 hours
 setTimeout(() => checkForUpdate(), 8000);
 setInterval(() => checkForUpdate(), 6 * 3600 * 1000);
