@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.3.7": [
+    "New Sonquell logo",
+    "If you still have the old \"Mds Music\" app, uninstall it in Settings > Apps",
+  ],
   "0.3.6": [
     "Md's Music is now Sonquell",
     "After this update, uninstall the old \"Mds Music\" entry in Settings > Apps",
