@@ -1,9 +1,9 @@
-# Md's Music
+# Sonquell
 
 A custom Spotify player for Windows: glass themes, a PS3-style visualizer, lyrics, queue, Party (Jams), mini player and tray mode. It uses only Spotify's official Web API, and the official Spotify app plays the audio in the background.
 
 ## Install
-Download `Mds Music_x.y.z_x64-setup.exe` from the latest [Release](../../releases/latest) and run it. Windows may say "Windows protected your PC": click **More info**, then **Run anyway**.
+Download `Sonquell_x.y.z_x64-setup.exe` from the latest [Release](../../releases/latest) and run it. Windows may say "Windows protected your PC": click **More info**, then **Run anyway**.
 
 After that the app keeps itself up to date: it checks on start and installs new versions (Settings > Updates).
 

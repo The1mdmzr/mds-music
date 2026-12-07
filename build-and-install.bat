@@ -1,7 +1,7 @@
 @echo off
-title Building Md's Music
+title Building Sonquell
 cd /d "%~dp0"
-echo Building Md's Music, this takes a minute...
+echo Building Sonquell, this takes a minute...
 cargo tauri build
 if errorlevel 1 (
   echo.

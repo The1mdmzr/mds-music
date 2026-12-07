@@ -61,7 +61,7 @@ fn spotify_login(auth_url: String) -> Result<String, String> {
                 let query = path.split_once('?').map(|(_, q)| q).unwrap_or("").to_string();
                 let body = "<!doctype html><html><body style=\"background:#0e0c14;color:#fff;\
                     font-family:Segoe UI,sans-serif;display:grid;place-items:center;height:100vh;margin:0\">\
-                    <div style=\"text-align:center\"><h2>Logged in</h2><p>You can close this tab and go back to Md's Music.</p></div>\
+                    <div style=\"text-align:center\"><h2>Logged in</h2><p>You can close this tab and go back to Sonquell.</p></div>\
                     </body></html>";
                 let _ = write!(
                     stream,
@@ -246,7 +246,7 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
         .join("updates");
     let _ = std::fs::remove_dir_all(&dir); // old installers
     std::fs::create_dir_all(&dir).map_err(|e| fail(&app, e.to_string()))?;
-    let installer = dir.join(format!("Mds Music {} setup.exe", update.version));
+    let installer = dir.join(format!("Sonquell {} setup.exe", update.version));
     std::fs::write(&installer, &bytes).map_err(|e| fail(&app, format!("saving installer: {e}")))?;
     update_log(&app, &format!("saved {}", installer.display()));
 
@@ -296,7 +296,7 @@ fn start_pin_keeper(app: AppHandle) {
     });
 }
 
-/// Start Md's Music with Windows (it starts hidden in the tray).
+/// Start Sonquell with Windows (it starts hidden in the tray).
 #[tauri::command]
 fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
     use tauri_plugin_autostart::ManagerExt;
@@ -423,7 +423,7 @@ fn main() {
             spotify_window::start_watcher();
 
             // System tray icon: left-click opens the app, right-click shows controls.
-            let show = MenuItem::with_id(app, "show", "Show Md's Music", true, None::<&str>)?;
+            let show = MenuItem::with_id(app, "show", "Show Sonquell", true, None::<&str>)?;
             let play = MenuItem::with_id(app, "playpause", "Play / Pause", true, None::<&str>)?;
             let next = MenuItem::with_id(app, "next", "Next", true, None::<&str>)?;
             let prev = MenuItem::with_id(app, "prev", "Previous", true, None::<&str>)?;
@@ -431,7 +431,7 @@ fn main() {
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &play, &next, &prev, &sep, &quit])?;
             let mut tray = TrayIconBuilder::with_id("main")
-                .tooltip("Md's Music")
+                .tooltip("Sonquell")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -462,9 +462,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
         .build(tauri::generate_context!())
-        .expect("error while running Md's Music")
+        .expect("error while running Sonquell")
         .run(|_app, event| {
-            // never leave Spotify invisible after Md's Music closes
+            // never leave Spotify invisible after Sonquell closes
             if let tauri::RunEvent::Exit = event {
                 #[cfg(windows)]
                 spotify_window::restore_all();

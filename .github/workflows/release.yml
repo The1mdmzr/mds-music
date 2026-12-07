@@ -31,8 +31,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
-          releaseName: "Md's Music v__VERSION__"
-          releaseBody: "Already have Md's Music? It updates itself, or click Update in the app. New here? Download the -setup.exe below."
+          releaseName: "Sonquell v__VERSION__"
+          releaseBody: "Already have Sonquell? It updates itself, or click Update in the app. New here? Download the -setup.exe below."
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

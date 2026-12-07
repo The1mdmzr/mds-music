@@ -1,4 +1,4 @@
-// Md's Music: a custom Spotify client using the official Spotify Web API and Web Playback SDK.
+// Sonquell: a custom Spotify client using the official Spotify Web API and Web Playback SDK.
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const appWindow = window.__TAURI__.window.getCurrentWindow();
@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.3.6": [
+    "Md's Music is now Sonquell",
+    "After this update, uninstall the old \"Mds Music\" entry in Settings > Apps",
+  ],
   "0.3.5": [
     "New: Start with Windows (opens quietly in the tray)",
     "Fixed: opening the app again no longer starts a second copy",
@@ -61,7 +65,7 @@ const CHANGELOG = {
     "One button copies the download link and your Client ID to send to friends",
   ],
   "0.3.0": [
-    "Free mode: friends with normal Spotify (no Premium) can use Md's Music",
+    "Free mode: friends with normal Spotify (no Premium) can use Sonquell",
     "Play, pause, next and previous work on free accounts",
     "Clicking a song on a free account opens it in Spotify",
   ],
@@ -293,7 +297,7 @@ async function installUpdate() {
   b.hidden = false;
   b.disabled = true;
   b.textContent = "Downloading update…";
-  toast(`Downloading v${pendingUpdate.version}. An installer window opens next: let it finish, then open Md's Music again.`);
+  toast(`Downloading v${pendingUpdate.version}. An installer window opens next: let it finish, then open Sonquell again.`);
   try {
     await invoke("install_update"); // the app closes and restarts from here
   } catch (e) {
@@ -311,7 +315,7 @@ listen("update-progress", (e) => {
 
 function showWhatsNew(version) {
   const items = CHANGELOG[version] || ["Bug fixes and improvements"];
-  $("wnTitle").textContent = `Md's Music v${version}`;
+  $("wnTitle").textContent = `Sonquell v${version}`;
   const list = $("wnList");
   list.replaceChildren();
   for (const t of items) { const li = document.createElement("li"); li.textContent = t; list.append(li); }
@@ -357,7 +361,7 @@ function bindPeople() {
     switchClientId(id);
   });
   $("ppCopyShare").addEventListener("click", () => copyText(
-    `Md's Music: ${DOWNLOAD_URL}\nDownload the -setup.exe, install it, open Settings > Add more people…, paste this Client ID in step 3 and log in:\n${settings.clientId}`,
+    `Sonquell: ${DOWNLOAD_URL}\nDownload the -setup.exe, install it, open Settings > Add more people…, paste this Client ID in step 3 and log in:\n${settings.clientId}`,
     "Copied, paste it to your friends"
   ));
   $("ppReset").addEventListener("click", () => switchClientId(SHARED_CLIENT_ID));
@@ -434,7 +438,7 @@ function startBuiltInPlayer() {
   sdk.loading = true;
   window.onSpotifyWebPlaybackSDKReady = () => {
     const p = new Spotify.Player({
-      name: "Md's Music",
+      name: "Sonquell",
       getOAuthToken: (cb) => accessToken().then(cb).catch(() => {}),
       volume: player.volume / 100,
     });
@@ -1710,7 +1714,7 @@ function bindUI() {
     if (settings.closeToTray && !trayToastShown) {
       // explain once where the app went
       trayToastShown = true; store.set("trayToastShown", true);
-      toast("Md's Music is still running in the system tray");
+      toast("Sonquell is still running in the system tray");
       setTimeout(() => appWindow.close(), 1200);
       return;
     }
