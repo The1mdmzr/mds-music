@@ -806,3 +806,8 @@ body.mini-square:hover .controls, body.mini-square:hover .titlebar { opacity: 1;
 body.mini-square .ctrl { background: rgba(0, 0, 0, 0.45); }
 body.mini-bar .cover.empty svg { width: 22px; height: 22px; }
 body.mini-bar .cover.empty { border-radius: 7px; }
+
+/* ---------- startup animation ---------- */
+.splash { position: fixed; inset: 0; z-index: 200; background: #05030b; cursor: pointer; transition: opacity 0.45s ease; }
+.splash.out { opacity: 0; pointer-events: none; }
+.splash svg { display: block; width: 100% !important; height: 100% !important; fill: initial; stroke: initial; }
