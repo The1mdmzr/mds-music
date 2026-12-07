@@ -25,7 +25,8 @@ const Viz = (() => {
   const glowEl = document.getElementById("coverGlow");
   // drum hits from the audio thread: jump to 1 on a hit, then fade
   const hit = { kick: 0, snare: 0, hat: 0 };
-  const punch = () => Math.max(lv.bass * 0.6, hit.kick);
+  const punch = () => Math.max(lv.bass * 0.6, hit.kick * 0.75);
+  let harmony = 0;
 
   const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
   const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
@@ -245,8 +246,8 @@ const Viz = (() => {
       for (let i = 0; i < N; i++) {
         const f = i / N;
         // kick pushes the low end, snare the middle, hi-hats the top
-        const v = Math.min(1, bandAt(f) + hit.kick * 0.3 * Math.max(0, 1 - f * 4) + hit.snare * 0.18 * Math.exp(-Math.pow((f - 0.5) * 5, 2)) + hit.hat * 0.15 * Math.max(0, f * 3 - 2));
-        const c = mix(colorAt(f), WHITE, hit.snare * 0.35);
+        const v = Math.min(1, bandAt(f) + hit.kick * 0.2 * Math.max(0, 1 - f * 4) + hit.snare * 0.1 * Math.exp(-Math.pow((f - 0.5) * 5, 2)) + hit.hat * 0.08 * Math.max(0, f * 3 - 2));
+        const c = mix(colorAt(f), WHITE, hit.snare * 0.15);
         const h = Math.max(2 * d, v * H * (style === "mirror" ? 0.46 : 0.86));
         if (style === "retro") {
           const seg = 6 * d, gap = 3 * d;
@@ -342,7 +343,7 @@ const Viz = (() => {
     t += Math.min(dt, 50) / 1000;
 
     for (const k in lv) lv[k] += (target[k] - lv[k]) * (target[k] > lv[k] ? 0.5 : 0.12);
-    for (let i = 0; i < BANDS; i++) bands[i] += (bandTarget[i] - bands[i]) * (bandTarget[i] > bands[i] ? 0.65 : 0.16);
+    for (let i = 0; i < BANDS; i++) bands[i] += (bandTarget[i] - bands[i]) * (bandTarget[i] > bands[i] ? 0.45 : 0.1);
     const fall = Math.min(dt, 50) / 16.7;
     hit.kick *= Math.pow(0.84, fall); hit.snare *= Math.pow(0.8, fall); hit.hat *= Math.pow(0.7, fall);
     accentShown = mix(accentShown, accent, 0.03); // smooth colour change between songs
@@ -351,9 +352,11 @@ const Viz = (() => {
     if (bg.on) drawBg(L);
     if (card.on) useGL() ? drawGL() : style === "ribbon" ? drawCard(L) : draw2D(L);
     if (glowEl) {
-      const k = beatGlow ? Math.min(1, hit.kick * 0.85 + lv.bass * 0.35) : 0;
-      glowEl.style.opacity = (beatGlow ? 0.15 + k * 0.85 : 0).toFixed(3);
-      glowEl.style.transform = `scale(${(1 + k * 0.1).toFixed(3)})`;
+      // a steady glow that swells with the melody and chords, not the drums
+      harmony += ((lv.mid * 0.7 + lv.level * 0.5) - harmony) * 0.04;
+      const k = beatGlow ? Math.min(1, harmony * 1.2) : 0;
+      glowEl.style.opacity = (beatGlow ? 0.35 + k * 0.6 : 0).toFixed(3);
+      glowEl.style.transform = `scale(${(1 + k * 0.05).toFixed(3)})`;
     }
   }
 

@@ -37,6 +37,11 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.4.2": [
+    "Calmer visualizer: drums still lift it, but it no longer slams to the top",
+    "Valley is now one rolling landscape with the bass in the middle, no more split or walls",
+    "Album art glow stays on and swells with the melody instead of flashing on drums",
+  ],
   "0.4.1": [
     "Visualizer now hits on the beat: kicks, snares and hi-hats each show up",
     "Each instrument's range moves on its own instead of everything blurring together",

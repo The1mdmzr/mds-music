@@ -391,10 +391,10 @@ fn analyze_loop(app: AppHandle, ring: Arc<Mutex<Ring>>) {
             // follow the band's own range: jump up fast, fall back slowly
             band_hi[b] = if raw > band_hi[b] { raw } else { (band_hi[b] * 0.997).max(0.2) };
             band_lo[b] = if raw < band_lo[b] { raw } else { band_lo[b] + (raw - band_lo[b]) * 0.002 };
-            let span = (band_hi[b] - band_lo[b]).max(0.12);
+            let span = (band_hi[b] - band_lo[b]).max(0.3);
             let norm = ((raw - band_lo[b]) / span).clamp(0.0, 1.0);
-            // keep some of the absolute level so silence still looks quiet
-            let v = (norm * 0.7 + raw * 0.3).powf(1.4);
+            // mostly the real level, with a little of the band's own range for detail
+            let v = (norm * 0.35 + raw * 0.65).powf(1.6) * 0.9;
             *band = v;
             let centre = (f0 + f1) / 2.0;
             let bucket = if centre < 150.0 { &mut bass } else if centre < 2_000.0 { &mut mid } else { &mut high };

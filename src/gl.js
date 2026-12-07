@@ -36,18 +36,19 @@ float fbm(vec2 p) {
 vec3 valley(vec2 uv) {
   vec2 p = uv * 2.0 - 1.0;
   p.x *= uRes.x / uRes.y;
-  vec3 ro = vec3(0.0, 1.15, 0.0);
-  vec3 rd = normalize(vec3(p.x, p.y - 0.12, 1.45));
+  vec3 ro = vec3(0.0, 1.65, 0.0);
+  vec3 rd = normalize(vec3(p.x, p.y - 0.24, 1.45));
   vec3 col = vec3(0.0);
   float t = 0.35;
   for (int i = 0; i < 44; i++) {
     vec3 q = ro + rd * t;
     float z = q.z / 16.0;
     if (z > 1.0) break;
+    // one rolling landscape: bass in the middle, higher notes out to the sides
     float ax = abs(q.x);
-    float s = hist(1.0 - clamp(ax / 5.0, 0.0, 1.0), z);
-    float n = noise(vec2(q.x * 1.3, q.z * 0.9 - uTime * 1.4)) * 0.3;
-    float h = ax * 0.34 + s * 2.3 * (0.65 + uBass * 0.7) + n - 0.15;
+    float s = hist(clamp(ax / 6.0, 0.0, 1.0), z);
+    float n = noise(vec2(q.x * 1.1, q.z * 0.8 - uTime * 1.2)) * 0.22;
+    float h = s * 1.15 * (0.55 + uBass * 0.55) + n - 0.1;
     float d = q.y - h;
     float fog = exp(-z * 2.4);
     vec3 c = mix(uColA, uColB, clamp(s * 1.3 + n, 0.0, 1.0));
