@@ -296,6 +296,21 @@ fn start_pin_keeper(app: AppHandle) {
     });
 }
 
+/// Start Md's Music with Windows (it starts hidden in the tray).
+#[tauri::command]
+fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let al = app.autolaunch();
+    if on { al.enable() } else { al.disable() }.map_err(|e| e.to_string())?;
+    al.is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_autostart(app: AppHandle) -> bool {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
 /// Presses a media key (play/pause, next, previous). The Spotify app obeys these on free
 /// accounts too, which is how Free mode controls playback without Premium.
 #[tauri::command]
@@ -387,10 +402,22 @@ fn install_crash_log(app: &tauri::App) {
 
 fn main() {
     tauri::Builder::default()
+        // opening the app again (Start menu, desktop) just brings back the one already running
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--tray"]),
+        ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             install_crash_log(app);
             start_pin_keeper(app.handle().clone());
+            // started with Windows: stay in the tray until clicked
+            if std::env::args().any(|a| a == "--tray") {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             audio::start(app.handle().clone());
             #[cfg(windows)]
             spotify_window::start_watcher();
@@ -433,7 +460,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
         .build(tauri::generate_context!())
         .expect("error while running Md's Music")
         .run(|_app, event| {

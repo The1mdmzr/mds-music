@@ -37,6 +37,11 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.3.5": [
+    "New: Start with Windows (opens quietly in the tray)",
+    "Fixed: opening the app again no longer starts a second copy",
+    "Fixed: automatic updates only install when the app starts, never mid-song",
+  ],
   "0.3.4": [
     "Updates now open a normal installer window, so you can see each step",
     "If an update fails, a button takes you straight to the download",
@@ -260,7 +265,7 @@ async function runDiagnostics() {
 // ---------- updates ----------
 let pendingUpdate = null, installing = false;
 
-async function checkForUpdate({ manual = false } = {}) {
+async function checkForUpdate({ manual = false, startup = false } = {}) {
   if (installing) return;
   if (manual) $("updateStatus").textContent = "checking…";
   try {
@@ -277,7 +282,8 @@ async function checkForUpdate({ manual = false } = {}) {
   $("updateStatus").textContent = `v${pendingUpdate.version} available`;
   $("btnUpdate").textContent = `Update to v${pendingUpdate.version}`;
   $("btnUpdate").hidden = false;
-  if (settings.autoUpdate && !manual) installUpdate();
+  // only install by itself right after launch, never in the middle of listening
+  if (settings.autoUpdate && startup) installUpdate();
 }
 
 async function installUpdate() {
@@ -1726,6 +1732,11 @@ function bindUI() {
   $("btnRepeat").addEventListener("click", cycleRepeat);
   $("btnMini").addEventListener("click", toggleMini);
   $("btnMute").addEventListener("click", toggleMute);
+  invoke("get_autostart").then((on) => ($("optAutostart").checked = !!on)).catch(() => {});
+  $("optAutostart").addEventListener("change", async () => {
+    try { $("optAutostart").checked = await invoke("set_autostart", { on: $("optAutostart").checked }); }
+    catch (e) { toast("Couldn't change startup setting: " + String(e).slice(0, 80)); $("optAutostart").checked = !$("optAutostart").checked; }
+  });
   $("btnJam").addEventListener("click", () => switchTab("party"));
   $("btnJoinJam").addEventListener("click", () => { if (!$("btnJoinJam").onclick) joinJam(); });
   $("btnCloseJam").addEventListener("click", () => { closeJamModal(); finishJam(); });
@@ -1792,6 +1803,6 @@ invoke("app_version").then((v) => {
   if (v !== seen && (seen || hadUsedBefore)) showWhatsNew(v);
 }).catch(() => {});
 // check shortly after start, then every 6 hours
-setTimeout(() => checkForUpdate(), 8000);
+setTimeout(() => checkForUpdate({ startup: true }), 8000);
 setInterval(() => checkForUpdate(), 6 * 3600 * 1000);
 if (auth) onLoggedIn(); else switchTab("search");
