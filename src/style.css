@@ -739,3 +739,9 @@ details.more summary::-webkit-details-marker { display: none; }
 details.more summary::before { content: "›"; display: inline-block; transition: transform 0.2s; font-size: 16px; line-height: 1; }
 details.more[open] summary::before { transform: rotate(90deg); }
 details.more summary:hover { color: var(--text); }
+
+.credit { margin-top: 6px; color: var(--sub); font-size: 11px; opacity: 0.8; }
+.credit .link-btn { font-size: 11px; padding: 0; text-decoration: underline; }
+body.mini .credit { display: none; }
+.legal { color: var(--sub); font-size: 11px; margin: 28px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.settings-modal.searching .legal { display: none; }

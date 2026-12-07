@@ -144,6 +144,7 @@ fn open_spotify_link(url: String) -> Result<(), String> {
         || url.starts_with("https://open.spotify.com/")
         || url.starts_with("https://spotify.link/")
         || url.starts_with("https://developer.spotify.com/")
+        || url == "https://www.spotify.com/account/apps/"
         || url.starts_with("https://github.com/The1mdmzr/mds-music");
     if !ok || url.chars().any(|c| c.is_whitespace() || c == '"') {
         return Err("That isn't a Spotify link".into());

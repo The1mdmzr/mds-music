@@ -117,6 +117,7 @@
         <span class="vol-pct" id="volPct">50%</span>
       </div>
       <div class="device" id="deviceLabel"></div>
+      <div class="credit">Music and info from Spotify · <button class="link-btn" id="btnOpenInSpotify">Open in Spotify</button></div>
     </section>
   </main>
 
@@ -156,6 +157,10 @@
               <button class="pill" id="btnMorePeople">Add more people…</button>
             </div>
             <div class="diag" id="diagOut" hidden></div>
+          </div>
+          <div class="set-item set-row" data-k="remove access disconnect spotify">
+            <div><b>Disconnect Spotify</b><span>Log out here, or remove Sonquell's access from your Spotify account completely</span></div>
+            <button class="pill" id="btnRemoveAccess">Remove access</button>
           </div>
           <div class="set-item" data-k="client id redirect">
             <label class="field">
@@ -275,6 +280,7 @@
             <button class="pill danger" id="btnResetAll">Reset all</button>
           </div>
         </section>
+        <p class="legal">Sonquell is a free, personal app. It is not made by, affiliated with, or endorsed by Spotify. Songs, artwork and info come from Spotify, and playback happens in the Spotify app.</p>
         <div class="set-empty" id="setEmpty" hidden>No settings match that search</div>
       </div>
     </div>

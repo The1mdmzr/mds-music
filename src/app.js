@@ -37,6 +37,11 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.4.3": [
+    "Shows that music and info come from Spotify, with an Open in Spotify link",
+    "Open in Spotify added to the right-click menu",
+    "Settings > Account: button to fully remove Sonquell's access from your Spotify account",
+  ],
   "0.4.2": [
     "Calmer visualizer: drums still lift it, but it no longer slams to the top",
     "Valley is now one rolling landscape with the bass in the middle, no more split or walls",
@@ -1215,6 +1220,7 @@ async function trackMenu(ev, track) {
     { label: "Add to queue", run: () => addToQueue(track) },
     { label: liked ? "Remove from Liked Songs" : "Like", run: () => toggleLike(track) },
     { label: "Add to playlist…", run: () => openAddMenu(track) },
+    { label: "Open in Spotify", run: () => invoke("open_spotify_link", { url: `https://open.spotify.com/track/${track.uri.split(":").pop()}` }).catch((e) => toast(String(e))) },
     { label: "Copy song link", run: () => copyText(`https://open.spotify.com/track/${track.uri.split(":").pop()}`, "Song link copied") },
   ]);
   if (liked === undefined) {
@@ -1861,6 +1867,11 @@ function bindSettings() {
     setTimeout(() => { delete $("btnResetAll").dataset.armed; $("btnResetAll").textContent = "Reset all"; }, 4000);
   });
   $("btnExport").addEventListener("click", exportSettings);
+  $("btnRemoveAccess").addEventListener("click", () => invoke("open_spotify_link", { url: "https://www.spotify.com/account/apps/" }).catch((e) => toast(String(e))));
+  $("btnOpenInSpotify").addEventListener("click", () => {
+    if (!player.item?.uri) return toast("Nothing playing");
+    invoke("open_spotify_link", { url: `https://open.spotify.com/${player.item.uri.split(":")[1] || "track"}/${player.item.uri.split(":").pop()}` }).catch((e) => toast(String(e)));
+  });
   $("btnImport").addEventListener("click", importSettings);
   $("importCode").addEventListener("keydown", (e) => { if (e.key === "Enter") importSettings(); });
 
