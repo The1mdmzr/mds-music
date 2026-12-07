@@ -40,6 +40,13 @@ fn overlay_track(json: String) {
 }
 
 #[tauri::command]
+fn overlay_style(json: String) {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) {
+        overlay::set_style(v.to_string());
+    }
+}
+
+#[tauri::command]
 fn overlay_active() -> bool {
     overlay::recently_polled()
 }
@@ -552,7 +559,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, set_overlay, overlay_track, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
         .build(tauri::generate_context!())
         .expect("error while running Sonquell")
         .run(|_app, event| {

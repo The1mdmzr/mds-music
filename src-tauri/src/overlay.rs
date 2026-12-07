@@ -11,6 +11,7 @@ pub const PORT: u16 = 8899;
 pub static ON: AtomicBool = AtomicBool::new(false);
 static LAST_POLL: AtomicU64 = AtomicU64::new(0);
 static TRACK: Mutex<(String, u64)> = Mutex::new((String::new(), 0));
+static STYLE: Mutex<String> = Mutex::new(String::new());
 pub static BANDS: Mutex<Vec<f32>> = Mutex::new(Vec::new());
 const PAGE: &str = include_str!("../../src/overlay.html");
 
@@ -26,6 +27,10 @@ pub fn recently_polled() -> bool {
 pub fn set_track(json: String) {
     let mut t = TRACK.lock().unwrap_or_else(|p| p.into_inner());
     *t = (json, now_ms());
+}
+
+pub fn set_style(json: String) {
+    *STYLE.lock().unwrap_or_else(|p| p.into_inner()) = json;
 }
 
 pub fn start() {
@@ -67,11 +72,19 @@ fn handle(mut s: TcpStream) {
             let bands = BANDS.lock().unwrap_or_else(|p| p.into_inner()).clone();
             let (track, at) = TRACK.lock().unwrap_or_else(|p| p.into_inner()).clone();
             let track = if track.is_empty() { "null".to_string() } else { track };
+            let style = STYLE.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            let style = if style.is_empty() { "null".to_string() } else { style };
             let bands: Vec<String> = bands.iter().map(|b| format!("{:.3}", b)).collect();
             (
                 "200 OK",
                 "application/json",
-                format!("{{\"track\":{},\"age\":{},\"bands\":[{}]}}", track, now_ms().saturating_sub(at), bands.join(",")),
+                format!(
+                    "{{\"track\":{},\"style\":{},\"age\":{},\"bands\":[{}]}}",
+                    track,
+                    style,
+                    now_ms().saturating_sub(at),
+                    bands.join(",")
+                ),
             )
         }
         "/" | "/overlay" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),

@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.1": [
+    "Customize the stream overlay in Settings > Stream: Card, Pill or Tall layout, bars or wave visualizer, colors, size, spinning record cover, and show or hide each part",
+    "Overlay changes show up on stream right away",
+  ],
   "0.5.0": [
     "Stream overlay for OBS and TikTok LIVE Studio: cover, song, length and visualizer (Settings > Stream)",
     "Song popup: a spinning record with the song name shows in the corner when the song changes",
@@ -122,7 +126,8 @@ const DOWNLOAD_URL = "https://github.com/The1mdmzr/mds-music/releases/latest";
 const settings = Object.assign(
   { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true, freeMode: false,
     beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false,
-    overlay: false, songPopup: true, fullLyrics: true, miniStyle: "full" },
+    overlay: false, ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100,
+    songPopup: true, fullLyrics: true, miniStyle: "full" },
   store.get("settings", {})
 );
 if ((settings.v || 0) < 2) { settings.builtIn = false; settings.v = 2; }
@@ -133,6 +138,7 @@ const saveSettings = () => store.set("settings", settings);
 const SECTION_DEFAULTS = {
   appearance: { theme: "glass", songPopup: true, miniStyle: "full", beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", bgWave: true, glow: true, frosted: true },
   visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fps60: true, pauseBg: false },
+  stream: { ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100 },
   playback: { freeMode: false, hideSpotify: true, openSpotify: true, closeToTray: true, clipboard: true, builtIn: false },
 };
 const hexToRgb = (h) => { const n = parseInt(String(h).replace("#", ""), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
@@ -757,6 +763,17 @@ function pushOverlay() {
     accent: settings.accentMode === "custom" ? hexToRgb(settings.accentColor) : lastAccent.map(Math.round),
   } : null;
   invoke("overlay_track", { json: JSON.stringify(data) }).catch(() => {});
+}
+const OV_SIZES = { card: [560, 160], pill: [420, 84], tall: [320, 430] };
+function pushOverlayStyle() {
+  const style = {
+    layout: settings.ovLayout, viz: settings.ovViz, art: settings.ovArt, spin: settings.ovSpin, artist: settings.ovArtist,
+    bar: settings.ovBar, bg: settings.ovBg, scale: settings.ovScale,
+    color: settings.ovColorMode === "custom" ? hexToRgb(settings.ovColor) : null,
+  };
+  invoke("overlay_style", { json: JSON.stringify(style) }).catch(() => {});
+  const [w, h] = OV_SIZES[settings.ovLayout] || OV_SIZES.card;
+  $("ovSizeHint").textContent = `width ${Math.ceil((w * settings.ovScale) / 100)}, height ${Math.ceil((h * settings.ovScale) / 100)}`;
 }
 setInterval(async () => {
   if (!settings.overlay) { overlayLive = false; return; }
@@ -1885,14 +1902,18 @@ function syncSettingsUI() {
   fillRange($("optBlur")); fillRange($("optGain"));
   $("clientId").value = settings.clientId;
   seg("miniStyle", settings.miniStyle);
+  seg("ovLayout", settings.ovLayout); seg("ovViz", settings.ovViz); seg("ovColorMode", settings.ovColorMode);
+  $("ovColor").value = settings.ovColor; $("ovColor").classList.toggle("off", settings.ovColorMode !== "custom");
+  $("ovScale").value = settings.ovScale; $("ovScaleVal").textContent = `${settings.ovScale}%`; fillRange($("ovScale"));
   $("overlayBox").hidden = !settings.overlay;
 }
-const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optOverlay: "overlay", optSongPopup: "songPopup", optFullLyrics: "fullLyrics" });
+const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optFullLyrics: "fullLyrics" });
 
 // Applies side effects for settings that talk to the Rust side.
 function applySystemSettings(changed) {
   if (changed.includes("overlay")) { invoke("set_overlay", { on: settings.overlay }).catch(() => {}); setTimeout(pushOverlay, 300); }
   if (changed.includes("miniStyle")) resizeMini();
+  if (changed.some((k) => k.startsWith("ov"))) pushOverlayStyle();
   if (changed.includes("closeToTray")) invoke("set_close_to_tray", { on: settings.closeToTray }).catch(() => {});
   if (changed.includes("hideSpotify")) invoke("set_hide_spotify", { on: settings.hideSpotify }).catch(() => {});
   if (changed.includes("builtIn")) {
@@ -1978,6 +1999,10 @@ function bindSettings() {
   for (const b of document.querySelectorAll("#vizColors button")) b.addEventListener("click", () => updateSetting("vizColors", b.dataset.pal));
   for (const b of $("accentMode").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("accentMode", b.dataset.v));
   for (const b of $("audioSource").querySelectorAll("button")) b.addEventListener("click", () => { updateSetting("audioSource", b.dataset.v); setTimeout(showAudioStatus, 2500); });
+  for (const [id, key] of [["ovLayout", "ovLayout"], ["ovViz", "ovViz"], ["ovColorMode", "ovColorMode"]]) for (const b of $(id).querySelectorAll("button")) b.addEventListener("click", () => updateSetting(key, b.dataset.v));
+  $("ovColor").addEventListener("input", () => updateSetting("ovColor", $("ovColor").value));
+  $("ovScale").addEventListener("input", () => updateSetting("ovScale", +$("ovScale").value));
+  pushOverlayStyle();
   for (const b of $("miniStyle").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("miniStyle", b.dataset.v));
   $("btnCopyOverlay").addEventListener("click", () => copyText("http://127.0.0.1:8899/overlay", "Overlay link copied"));
   $("btnPreviewOverlay").addEventListener("click", () => invoke("open_spotify_link", { url: "http://127.0.0.1:8899/overlay" }).catch((e) => toast(String(e))));
