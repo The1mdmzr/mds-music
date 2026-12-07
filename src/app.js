@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.6": [
+    "5 moving backgrounds: Waves, Aurora, Stars, Bokeh and Grid (Settings > Appearance). They move with the music",
+    "Fixed the Party tab spilling out of the tab bar when the window is narrow",
+  ],
   "0.5.5": [
     "New startup animation with the Sonquell logo. Click to skip, or turn it off in Settings > Appearance",
   ],
@@ -138,7 +142,7 @@ const settings = Object.assign(
   { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true, freeMode: false,
     beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false,
     overlay: false, ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100,
-    songPopup: true, splash: true, fullLyrics: true, miniStyle: "full" },
+    songPopup: true, splash: true, bgStyle: "waves", fullLyrics: true, miniStyle: "full" },
   store.get("settings", {})
 );
 if ((settings.v || 0) < 2) { settings.builtIn = false; settings.v = 2; }
@@ -147,7 +151,7 @@ if (["toxic", "ember", "ocean", "mono"].includes(settings.vizColors)) settings.v
 const saveSettings = () => store.set("settings", settings);
 // Which settings each section's "Reset to default" puts back.
 const SECTION_DEFAULTS = {
-  appearance: { theme: "glass", splash: true, songPopup: true, miniStyle: "full", beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", bgWave: true, glow: true, frosted: true },
+  appearance: { theme: "glass", bgStyle: "waves", splash: true, songPopup: true, miniStyle: "full", beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", bgWave: true, glow: true, frosted: true },
   visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fps60: true, pauseBg: false },
   stream: { ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100 },
   playback: { freeMode: false, hideSpotify: true, openSpotify: true, closeToTray: true, clipboard: true, builtIn: false },
@@ -1879,6 +1883,8 @@ function applyAppearance() {
   Viz.setPalette(settings.vizColors, hexToRgb(settings.vizCustom));
   Viz.setGain(settings.gain / 100);
   Viz.setBeatGlow(settings.beatGlow);
+  Viz.setBgStyle(settings.bgStyle);
+  for (const b of document.querySelectorAll("#bgStyles button")) b.classList.toggle("active", b.dataset.v === settings.bgStyle);
   $("vizCard").classList.toggle("gl", Viz.usesGL());
   for (const b of document.querySelectorAll("#vizStyles button")) b.classList.toggle("active", b.dataset.style === settings.vizStyle);
   for (const b of document.querySelectorAll("#vizColors button")) b.classList.toggle("active", b.dataset.pal === settings.vizColors);
@@ -2013,6 +2019,7 @@ function bindSettings() {
   for (const [id, key] of [["ovLayout", "ovLayout"], ["ovViz", "ovViz"], ["ovColorMode", "ovColorMode"]]) for (const b of $(id).querySelectorAll("button")) b.addEventListener("click", () => updateSetting(key, b.dataset.v));
   $("ovColor").addEventListener("input", () => updateSetting("ovColor", $("ovColor").value));
   pushOverlayStyle();
+  for (const b of document.querySelectorAll("#bgStyles button")) b.addEventListener("click", () => updateSetting("bgStyle", b.dataset.v));
   for (const b of $("miniStyle").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("miniStyle", b.dataset.v));
   $("btnCopyOverlay").addEventListener("click", () => copyText("http://127.0.0.1:8899/overlay", "Overlay link copied"));
   $("btnCopyOverlayTT").addEventListener("click", () => copyText("http://localtest.me:8899/overlay", "TikTok overlay link copied"));

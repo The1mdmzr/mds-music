@@ -59,7 +59,72 @@ const Viz = (() => {
   addEventListener("resize", sizeBg);
   sizeBg();
 
+  // ---------- other background styles ----------
+  let bgStyle = "waves";
+  const stars = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), z: 0.2 + Math.random() * 0.8, p: Math.random() * 6.28 }));
+  const shooting = [];
+  const bokeh = Array.from({ length: 26 }, () => ({ x: Math.random(), y: Math.random(), r: 0.02 + Math.random() * 0.07, v: 0.3 + Math.random(), p: Math.random() * 6.28, h: Math.random() }));
+  function drawBgAlt(L) {
+    const g = bg.ctx, W = bg.w, H = bg.h;
+    g.clearRect(0, 0, W, H);
+    g.globalCompositeOperation = L.blend;
+    const a = L.bgAlpha, beat = Math.max(lv.bass * 0.6, hit.kick);
+    if (bgStyle === "aurora") {
+      for (let k = 0; k < 4; k++) {
+        const x = W * (0.5 + 0.42 * Math.sin(t * 0.07 + k * 1.9)), y = H * (0.55 + 0.3 * Math.cos(t * 0.05 + k * 2.6));
+        const r = Math.max(W, H) * (0.32 + 0.05 * k) * (1 + beat * 0.08);
+        const c = hueShift(L.fill, [-40, 25, 70, -10][k]);
+        const gr = g.createRadialGradient(x, y, 0, x, y, r);
+        gr.addColorStop(0, rgba(c, (0.22 + lv.level * 0.12) * a)); gr.addColorStop(1, rgba(c, 0));
+        g.fillStyle = gr; g.fillRect(0, 0, W, H);
+      }
+    } else if (bgStyle === "stars") {
+      for (const s2 of stars) {
+        s2.x = (s2.x + 0.00008 * s2.z * (1 + lv.mid * 3)) % 1;
+        const tw = 0.4 + 0.6 * Math.abs(Math.sin(t * (1 + s2.z) + s2.p));
+        g.fillStyle = rgba(L.line, (0.5 + lv.high * 0.5) * tw * s2.z * a);
+        const sz = (0.8 + s2.z * 1.6) * (1 + hit.hat * 0.5);
+        g.fillRect(s2.x * W, s2.y * H, sz, sz);
+      }
+      if (hit.kick > 0.97 && shooting.length < 3 && Math.random() < 0.35) shooting.push({ x: Math.random() * W, y: Math.random() * H * 0.5, l: 1 });
+      for (let i = shooting.length - 1; i >= 0; i--) {
+        const sh = shooting[i]; sh.x += W * 0.012; sh.y += H * 0.006; sh.l -= 0.03;
+        if (sh.l <= 0) { shooting.splice(i, 1); continue; }
+        const gr = g.createLinearGradient(sh.x - W * 0.12, sh.y - H * 0.06, sh.x, sh.y);
+        gr.addColorStop(0, rgba(L.line, 0)); gr.addColorStop(1, rgba(L.line, sh.l * 0.8 * a));
+        g.strokeStyle = gr; g.lineWidth = 1.5; g.beginPath(); g.moveTo(sh.x - W * 0.12, sh.y - H * 0.06); g.lineTo(sh.x, sh.y); g.stroke();
+      }
+    } else if (bgStyle === "bokeh") {
+      for (const b of bokeh) {
+        b.y -= 0.0004 * b.v * (1 + lv.mid * 2);
+        if (b.y < -0.15) { b.y = 1.15; b.x = Math.random(); }
+        const x = (b.x + Math.sin(t * 0.2 + b.p) * 0.02) * W, y = b.y * H, r = b.r * Math.max(W, H) * (1 + lv.level * 0.25);
+        const c = hueShift(L.fill, b.h * 80 - 40);
+        const gr = g.createRadialGradient(x, y, 0, x, y, r);
+        gr.addColorStop(0, rgba(c, 0.18 * a)); gr.addColorStop(0.7, rgba(c, 0.1 * a)); gr.addColorStop(1, rgba(c, 0));
+        g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+      }
+    } else if (bgStyle === "grid") {
+      const hz = H * 0.58, c = L.fill;
+      const glow = g.createLinearGradient(0, hz - H * 0.25, 0, hz + 2);
+      glow.addColorStop(0, rgba(c, 0)); glow.addColorStop(1, rgba(c, (0.25 + beat * 0.25) * a));
+      g.fillStyle = glow; g.fillRect(0, hz - H * 0.25, W, H * 0.25);
+      g.strokeStyle = rgba(L.line, (0.22 + beat * 0.35) * a); g.lineWidth = 1;
+      const speed = (t * (0.35 + lv.level * 0.4)) % 1;
+      for (let i = 0; i < 14; i++) {
+        const z = (i + speed) / 14, y = hz + Math.pow(z, 2.2) * (H - hz);
+        g.globalAlpha = z; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke();
+      }
+      g.globalAlpha = 1;
+      for (let i = -12; i <= 12; i++) {
+        g.beginPath(); g.moveTo(W / 2 + i * W * 0.012, hz); g.lineTo(W / 2 + i * W * 0.16, H); g.stroke();
+      }
+    }
+    g.globalCompositeOperation = "source-over";
+  }
+
   function drawBg(L) {
+    if (bgStyle !== "waves") return drawBgAlt(L);
     const g = bg.ctx, W = bg.w, H = bg.h;
     g.clearRect(0, 0, W, H);
     g.globalCompositeOperation = L.blend;
@@ -378,6 +443,7 @@ const Viz = (() => {
     },
     setPalette(name, c) { palette = name; if (c) custom = c; },
     setGain(v) { gain = v; },
+    setBgStyle(name) { bgStyle = name || "waves"; },
     setBeatGlow(on) { beatGlow = on; if (!on && glowEl) glowEl.style.opacity = "0"; },
     setPaused(on) { paused = on; update(); },
     colorAt: (f) => colorAt(f),

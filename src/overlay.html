@@ -87,6 +87,7 @@ function applyStyle(s) {
   if (key === lastStyle) return;
   lastStyle = key;
   style = Object.assign(style, s);
+  if (params.get("layout")) style.layout = params.get("layout");
   const b = document.body.classList;
   b.toggle("pill", style.layout === "pill");
   b.toggle("tall", style.layout === "tall");

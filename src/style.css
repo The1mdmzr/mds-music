@@ -540,8 +540,8 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.25); }
 .toast.show { pointer-events: auto; }
 
 /* ---------- icon tabs (label shows on the active one) ---------- */
-.tabs { width: 100%; }
-.tab { display: flex; align-items: center; gap: 6px; padding: 6px 10px; }
+.tabs { width: 100%; overflow: hidden; }
+.tab { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; flex: 1 1 auto; min-width: 0; }
 .tab svg { width: 16px; height: 16px; flex: none; }
 .tab span { max-width: 0; overflow: hidden; white-space: nowrap; opacity: 0; transition: max-width 0.4s var(--ease), opacity 0.3s; }
 .tab.active span { max-width: 80px; opacity: 1; }
@@ -811,3 +811,10 @@ body.mini-bar .cover.empty { border-radius: 7px; }
 .splash { position: fixed; inset: 0; z-index: 200; background: #05030b; cursor: pointer; transition: opacity 0.45s ease; }
 .splash.out { opacity: 0; pointer-events: none; }
 .splash svg { display: block; width: 100% !important; height: 100% !important; fill: initial; stroke: initial; }
+
+/* narrow window: keep all six tabs inside the bar (icons only) */
+.library { container-type: inline-size; }
+@container (max-width: 340px) {
+  .tab { padding: 6px 4px; }
+  .tab.active span { max-width: 0; opacity: 0; }
+}
