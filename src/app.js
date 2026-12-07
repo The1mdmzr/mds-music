@@ -37,6 +37,11 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.3.0": [
+    "Free mode: friends with normal Spotify (no Premium) can use Md's Music",
+    "Play, pause, next and previous work on free accounts",
+    "Clicking a song on a free account opens it in Spotify",
+  ],
   "0.2.1": [
     "This What's new card, shown once after every update",
     "Updates now arrive automatically, no more reinstalling",
@@ -44,7 +49,7 @@ const CHANGELOG = {
 };
 
 const settings = Object.assign(
-  { clientId: "e00e1e4f136e47569601afd3c9d04cde", openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true },
+  { clientId: "e00e1e4f136e47569601afd3c9d04cde", openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true, freeMode: false },
   store.get("settings", {})
 );
 if ((settings.v || 0) < 2) { settings.builtIn = false; settings.v = 2; }
@@ -315,12 +320,14 @@ async function play(body, fromUser = true) {
     sdk.autoSkips = [];
     sdk.wantedUri = body?.uris?.[0] || null;
   }
+  if (settings.freeMode) return freePlay(body);
   try {
     const id = await ensureDevice();
     await api("/me/player/play", { method: "PUT", query: { device_id: id }, body });
     setTimeout(poll, 500);
   } catch (e) {
-    toast(e.reason === "PREMIUM_REQUIRED" ? "Spotify Premium is required" : e.message);
+    if (isPremiumErr(e)) { enterFreeMode(); return freePlay(body); }
+    toast(e.message);
   }
 }
 
@@ -610,6 +617,7 @@ function renderModes() {
 }
 
 async function toggleShuffle() {
+  if (settings.freeMode) return needsPremium("Shuffle from here");
   const next = !player.shuffle;
   player.shuffle = next; renderModes();
   try { await api("/me/player/shuffle", { method: "PUT", query: { state: next } }); }
@@ -618,6 +626,7 @@ async function toggleShuffle() {
 }
 
 async function cycleRepeat() {
+  if (settings.freeMode) return needsPremium("Repeat from here");
   const order = ["off", "context", "track"];
   const prev = player.repeat || "off";
   const next = order[(order.indexOf(prev) + 1) % 3];
@@ -659,8 +668,46 @@ function tickProgress() {
   requestAnimationFrame(tickProgress);
 }
 
+// ---------- Free mode (normal Spotify, no Premium) ----------
+// Spotify's API only lets Premium accounts control playback. On free accounts the app
+// presses media keys for the Spotify app instead, and opens songs in Spotify to play them.
+const isPremiumErr = (e) => e?.reason === "PREMIUM_REQUIRED" || (e?.status === 403 && /premium/i.test(e?.message || ""));
+
+function enterFreeMode() {
+  if (settings.freeMode) return;
+  settings.freeMode = true;
+  saveSettings();
+  $("optFree").checked = true;
+  applyAppearance();
+  toast("Free Spotify account: switched to Free mode (play, pause and skip still work)");
+}
+
+function needsPremium(what) {
+  toast(`${what} needs Spotify Premium`);
+}
+
+async function mediaKey(key) {
+  try { await invoke("media_key", { key }); } catch (e) { toast(String(e)); }
+  setTimeout(poll, 700);
+}
+
+// Opens a song, album or playlist in the Spotify app, which can play it on any account.
+let freeRehide;
+async function freePlay(body) {
+  const uri = body?.uris?.[0] || body?.offset?.uri || body?.context_uri;
+  if (!uri) return;
+  clearTimeout(freeRehide);
+  await invoke("set_hide_spotify", { on: false }).catch(() => {});
+  try { await invoke("open_spotify_link", { url: uri }); }
+  catch (e) { toast(String(e)); return; }
+  toast("Opened in Spotify. Press play there if it doesn't start");
+  freeRehide = setTimeout(() => { if (settings.hideSpotify) invoke("set_hide_spotify", { on: true }).catch(() => {}); }, 25000);
+  setTimeout(poll, 1500);
+}
+
 async function togglePlay() {
   lastUserAction = Date.now();
+  if (settings.freeMode) { player.playing = !player.playing; renderPlayer(); return mediaKey("playpause"); }
   try {
     if (player.playing) {
       player.progress = currentProgress(); player.at = performance.now(); player.playing = false; renderPlayer();
@@ -670,14 +717,21 @@ async function togglePlay() {
       player.at = performance.now(); player.playing = true; renderPlayer();
       await api("/me/player/play", { method: "PUT", query: { device_id: id } });
     }
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    if (isPremiumErr(e)) { enterFreeMode(); return mediaKey("playpause"); }
+    toast(e.message);
+  }
   setTimeout(poll, 400);
 }
 
 async function skip(dir) {
   lastUserAction = Date.now();
+  if (settings.freeMode) return mediaKey(dir > 0 ? "next" : "prev");
   try { await api(dir > 0 ? "/me/player/next" : "/me/player/previous", { method: "POST" }); }
-  catch (e) { toast(e.message); }
+  catch (e) {
+    if (isPremiumErr(e)) { enterFreeMode(); return mediaKey(dir > 0 ? "next" : "prev"); }
+    toast(e.message);
+  }
   setTimeout(poll, 400);
 }
 
@@ -699,7 +753,9 @@ function bindSeek() {
     const ms = Math.round(pctAt(e) * player.duration);
     player.progress = ms; player.at = performance.now();
     seeking = false; bar.classList.remove("drag");
-    try { await api("/me/player/seek", { method: "PUT", query: { position_ms: ms } }); } catch (err) { toast(err.message); }
+    if (settings.freeMode) { needsPremium("Jumping to a spot in the song"); setTimeout(poll, 300); return; }
+    try { await api("/me/player/seek", { method: "PUT", query: { position_ms: ms } }); }
+    catch (err) { if (isPremiumErr(err)) { enterFreeMode(); needsPremium("Jumping to a spot in the song"); } else toast(err.message); }
   });
 }
 
@@ -713,8 +769,12 @@ function bindVolume() {
     $("volPct").textContent = v.value + "%";
     clearTimeout(volTimer);
     volTimer = setTimeout(async () => {
+      if (settings.freeMode) { volumeDragging = false; needsPremium("Volume control from here"); return; }
       try { await api("/me/player/volume", { method: "PUT", query: { volume_percent: player.volume } }); }
-      catch (e) { toast(e.reason === "VOLUME_CONTROL_DISALLOW" ? "This device doesn't allow volume control" : e.message); }
+      catch (e) {
+        if (isPremiumErr(e)) { enterFreeMode(); needsPremium("Volume control from here"); }
+        else toast(e.reason === "VOLUME_CONTROL_DISALLOW" ? "This device doesn't allow volume control" : e.message);
+      }
       volumeDragging = false;
     }, 250);
   });
@@ -790,6 +850,7 @@ async function showLyrics() {
       d.textContent = l.text || "\u266a";
       d.addEventListener("click", async () => {
         player.progress = l.t; player.at = performance.now();
+        if (settings.freeMode) return needsPremium("Jumping to a lyric");
         try { await api("/me/player/seek", { method: "PUT", query: { position_ms: Math.round(l.t) } }); } catch (e) { toast(e.message); }
       });
       box.append(d);
@@ -1048,6 +1109,7 @@ async function copyText(text, msg) {
 // ---------- queue ----------
 let queueData = null, queueTimer = null;
 async function addToQueue(track) {
+  if (settings.freeMode) return needsPremium("Adding to the queue");
   try {
     const id = await ensureDevice();
     await api("/me/player/queue", { method: "POST", query: { uri: track.uri, device_id: id } });
@@ -1482,6 +1544,7 @@ async function onLoggedIn() {
 
 function applyAppearance() {
   document.body.dataset.theme = settings.theme;
+  document.body.classList.toggle("free", !!settings.freeMode);
   document.body.classList.toggle("no-glow", !settings.glow);
   document.body.classList.toggle("no-frost", !settings.frosted);
   document.body.classList.toggle("no-viz", !settings.visualizer);
@@ -1510,7 +1573,7 @@ function bindSettings() {
   $("clientId").addEventListener("input", () => { settings.clientId = $("clientId").value.trim(); saveSettings(); });
   $("btnLogin").addEventListener("click", () => (auth ? (logout(), switchTab(view.tab)) : login()));
 
-  const toggles = { optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optFps60: "fps60" };
+  const toggles = { optFree: "freeMode", optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optFps60: "fps60" };
   for (const [id, key] of Object.entries(toggles)) {
     $(id).checked = settings[key];
     $(id).addEventListener("change", () => {

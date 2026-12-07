@@ -223,6 +223,32 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     app.restart();
 }
 
+/// Presses a media key (play/pause, next, previous). The Spotify app obeys these on free
+/// accounts too, which is how Free mode controls playback without Premium.
+#[tauri::command]
+fn media_key(key: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP};
+        let vk: u8 = match key.as_str() {
+            "playpause" => 0xB3,
+            "next" => 0xB0,
+            "prev" => 0xB1,
+            _ => return Err("Unknown key".into()),
+        };
+        unsafe {
+            keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY, 0);
+            keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0);
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = key;
+        Err("Media keys only work on Windows".into())
+    }
+}
+
 /// Turns the audio analysis on or off (off = no CPU used by the visualizer).
 #[tauri::command]
 fn set_visualizer(on: bool) {
@@ -296,7 +322,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key])
         .build(tauri::generate_context!())
         .expect("error while running Md's Music")
         .run(|_app, event| {

@@ -589,3 +589,8 @@ body.mini .update-pill { display: none; }
 .whats-new ul { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 6px; color: var(--text); }
 .whats-new li::marker { color: var(--accent); }
 #btnWnClose { background: var(--strong); color: var(--on-strong); font-weight: 600; border: 0; }
+
+/* ---------- free mode: show which controls need Premium ---------- */
+body.free #btnShuffle, body.free #btnRepeat, body.free .volume input[type="range"], body.free #volPct { opacity: 0.35; }
+body.free .bar { cursor: default; }
+body.free .bar:hover .knob { transform: scale(0); }
