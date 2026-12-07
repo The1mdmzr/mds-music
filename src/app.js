@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.3.3": [
+    "Fixed: the mini player can be dragged again after the first move",
+    "Fixed: Start a Jam now brings Spotify to the front instead of opening it minimized",
+  ],
   "0.3.2": [
     "Mini player: drag it anywhere, it remembers where you left it",
     "Mini player: volume, mute and like buttons",
@@ -479,6 +483,7 @@ async function openJamInSpotify(link) {
   try {
     const id = await invoke("resolve_jam", { url: link });
     await invoke("open_spotify_link", { url: `spotify:socialsession:${id}` });
+    setTimeout(() => invoke("show_spotify").catch(() => {}), 1200);
   } catch (e) { toast(String(e)); finishJam(); return false; }
   party.history = [{ link, at: Date.now() }, ...party.history.filter((h) => h.link !== link)].slice(0, 5);
   store.set("jamHistory", party.history);
@@ -757,8 +762,10 @@ async function freePlay(body) {
   if (!uri) return;
   clearTimeout(freeRehide);
   await invoke("set_hide_spotify", { on: false }).catch(() => {});
-  try { await invoke("open_spotify_link", { url: uri }); }
-  catch (e) { toast(String(e)); return; }
+  try {
+    await invoke("open_spotify_link", { url: uri });
+    setTimeout(() => invoke("show_spotify").catch(() => {}), 1200);
+  } catch (e) { toast(String(e)); return; }
   toast("Opened in Spotify. Press play there if it doesn't start");
   freeRehide = setTimeout(() => { if (settings.hideSpotify) invoke("set_hide_spotify", { on: true }).catch(() => {}); }, 25000);
   setTimeout(poll, 1500);
@@ -1252,8 +1259,7 @@ async function hostJam() {
   party.hosting = true;
   party.invite = null;
   clearTimeout(rehideTimer);
-  await invoke("set_hide_spotify", { on: false }).catch(() => {});
-  await invoke("open_spotify").catch(() => {});
+  await invoke("show_spotify").catch((e) => toast(String(e)));
   rehideTimer = setTimeout(finishJam, 180000);
   renderParty();
 }
@@ -1402,11 +1408,12 @@ async function toggleMini() {
 
 // drag the mini player from anywhere that isn't a control
 document.addEventListener("mousedown", (e) => {
-  if (!mini || e.button !== 0) return;
-  if (e.target.closest("button, input, .bar, a, .titlebar")) return;
+  if (!mini || e.button !== 0 || e.detail > 1) return; // single left-click only (double-click would maximize)
+  if (e.target.closest("button, input, .bar, a")) return;
   e.preventDefault();
   appWindow.startDragging().catch(() => {});
 });
+document.addEventListener("dblclick", (e) => { if (mini) e.preventDefault(); });
 
 // mute toggles between 0 and the last volume
 let volBeforeMute = 50;

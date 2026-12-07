@@ -285,6 +285,43 @@ fn media_key(key: String) -> Result<(), String> {
     }
 }
 
+/// Shows the Spotify app in front of everything (used for Jams and Free mode).
+/// Starts Spotify first if it isn't running.
+#[tauri::command]
+fn show_spotify() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        spotify_window::set_hidden(false);
+        if spotify_window::bring_to_front() {
+            return Ok(());
+        }
+        let mut launched = false;
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let exe = std::path::Path::new(&appdata).join("Spotify").join("Spotify.exe");
+            if exe.exists() {
+                launched = std::process::Command::new(&exe).spawn().is_ok();
+            }
+        }
+        if !launched {
+            open::that("spotify:").map_err(|e| e.to_string())?;
+        }
+        // its window shows up a few seconds after launch
+        std::thread::spawn(|| {
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(500));
+                if spotify_window::bring_to_front() {
+                    break;
+                }
+            }
+        });
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        open::that("spotify:").map_err(|e| e.to_string())
+    }
+}
+
 /// Turns the audio analysis on or off (off = no CPU used by the visualizer).
 #[tauri::command]
 fn set_visualizer(on: bool) {
@@ -359,7 +396,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify])
         .build(tauri::generate_context!())
         .expect("error while running Md's Music")
         .run(|_app, event| {

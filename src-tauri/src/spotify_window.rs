@@ -9,7 +9,8 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOWMINNOACTIVE,
+    BringWindowToTop, EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow,
+    ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOWMINNOACTIVE,
 };
 
 unsafe fn is_spotify(hwnd: HWND) -> bool {
@@ -98,4 +99,29 @@ pub fn set_hidden(on: bool) {
     } else {
         restore_all();
     }
+}
+
+unsafe extern "system" fn find_main(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    // Spotify's main window is the one with a title; helper windows have none
+    if GetWindowTextLengthW(hwnd) > 0 && IsWindowVisible(hwnd) != 0 && is_spotify(hwnd) {
+        *(lparam as *mut isize) = hwnd as isize;
+        return 0; // stop searching
+    }
+    1
+}
+
+/// Restores Spotify's main window and puts it in front. Returns false if no window was found.
+pub fn bring_to_front() -> bool {
+    let mut found: isize = 0;
+    unsafe {
+        EnumWindows(Some(find_main), &mut found as *mut isize as LPARAM);
+        if found == 0 {
+            return false;
+        }
+        let h = found as HWND;
+        ShowWindow(h, SW_RESTORE);
+        BringWindowToTop(h);
+        SetForegroundWindow(h);
+    }
+    true
 }
