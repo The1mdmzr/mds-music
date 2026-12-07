@@ -37,6 +37,17 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.4.0": [
+    "New settings menu with sections, search, and reset buttons",
+    "Visualizer can listen to Spotify only, so game and Discord sounds don't move it",
+    "7 new visualizer styles: Bars, Mirror, Circle, Wave line, Particles, Terrain, Retro",
+    "Visualizer color palettes, including Rainbow and your own custom color",
+    "4 new themes: Synthwave, Forest, Blood moon, Album",
+    "Album art glows with the beat",
+    "Full screen button in the visualizer's bottom-right corner",
+    "Custom accent color, glass blur, sensitivity, and pause-in-background options",
+    "Export and import your setup to share with friends",
+  ],
   "0.3.8": [
     "Fixed: adding to the queue in a friend's Jam now opens the song in Spotify so you can add it there",
     "Free accounts can add to the queue the same way",
@@ -86,11 +97,19 @@ const CHANGELOG = {
 const SHARED_CLIENT_ID = "e00e1e4f136e47569601afd3c9d04cde"; // Md's own app (5 people)
 const DOWNLOAD_URL = "https://github.com/The1mdmzr/mds-music/releases/latest";
 const settings = Object.assign(
-  { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true, freeMode: false },
+  { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true, freeMode: false,
+    beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false },
   store.get("settings", {})
 );
 if ((settings.v || 0) < 2) { settings.builtIn = false; settings.v = 2; }
 const saveSettings = () => store.set("settings", settings);
+// Which settings each section's "Reset to default" puts back.
+const SECTION_DEFAULTS = {
+  appearance: { theme: "glass", beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", bgWave: true, glow: true, frosted: true },
+  visualizer: { visualizer: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fps60: true, pauseBg: false },
+  playback: { freeMode: false, hideSpotify: true, openSpotify: true, closeToTray: true, clipboard: true, builtIn: false },
+};
+const hexToRgb = (h) => { const n = parseInt(String(h).replace("#", ""), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 saveSettings();
 let auth = store.get("auth", null); // { access, refresh, expires }
 
@@ -658,6 +677,7 @@ function setTrack(item) {
 
 // Average colour of the cover, used for the wave and accent colour.
 function tintFrom(url) {
+  if (settings.accentMode === "custom") return;
   const img = new Image();
   img.crossOrigin = "anonymous";
   img.onload = () => {
@@ -1670,6 +1690,7 @@ async function onLoggedIn() {
   poll();
 }
 
+let appFocused = true;
 function applyAppearance() {
   document.body.dataset.theme = settings.theme;
   document.body.classList.toggle("free", !!settings.freeMode);
@@ -1677,17 +1698,116 @@ function applyAppearance() {
   document.body.classList.toggle("no-frost", !settings.frosted);
   document.body.classList.toggle("no-viz", !settings.visualizer);
   document.body.classList.toggle("no-bgwave", !settings.bgWave);
+  document.body.classList.toggle("no-beatglow", !settings.beatGlow);
+  document.body.style.setProperty("--blur", `${settings.blur}px`);
   for (const b of document.querySelectorAll(".theme-opt")) b.classList.toggle("active", b.dataset.theme === settings.theme);
+  if (settings.accentMode === "custom") {
+    const c = hexToRgb(settings.accentColor);
+    Viz.setColor(c);
+    document.documentElement.style.setProperty("--accent", `rgb(${c.join(",")})`);
+  }
   Viz.setTheme(settings.theme);
   Viz.setStyle(settings.vizStyle);
+  Viz.setPalette(settings.vizColors, hexToRgb(settings.vizCustom));
+  Viz.setGain(settings.gain / 100);
+  Viz.setBeatGlow(settings.beatGlow);
   $("vizCard").classList.toggle("gl", Viz.usesGL());
   for (const b of document.querySelectorAll("#vizStyles button")) b.classList.toggle("active", b.dataset.style === settings.vizStyle);
+  for (const b of document.querySelectorAll("#vizColors button")) b.classList.toggle("active", b.dataset.pal === settings.vizColors);
+  $("customRow").classList.toggle("on", settings.vizColors === "custom");
+  $("customSw").style.background = settings.vizCustom;
   if (!settings.visualizer) setVizFull(false);
   Viz.setFps(settings.fps60 ? 60 : 30);
+  const paused = settings.pauseBg && !appFocused && !vizFull;
+  Viz.setPaused(paused);
   Viz.configure({ background: settings.bgWave, visualizer: settings.visualizer });
+  invoke("set_audio_source", { spotifyOnly: settings.audioSource === "spotify" }).catch(() => {});
   // audio capture only runs while something on screen uses it
-  const listening = (settings.visualizer || settings.bgWave) && !document.hidden;
+  const listening = (settings.visualizer || settings.bgWave || settings.beatGlow) && !document.hidden && !paused;
   invoke("set_visualizer", { on: listening }).catch(() => {});
+}
+
+function syncSettingsUI() {
+  const toggles = settingsToggles();
+  for (const [id, key] of Object.entries(toggles)) $(id).checked = !!settings[key];
+  const seg = (id, v) => { for (const b of $(id).querySelectorAll("button")) b.classList.toggle("active", b.dataset.v === String(v)); };
+  seg("accentMode", settings.accentMode);
+  seg("audioSource", settings.audioSource);
+  seg("fpsMode", settings.fps60 ? 60 : 30);
+  $("accentColor").value = settings.accentColor;
+  $("accentColor").classList.toggle("off", settings.accentMode !== "custom");
+  $("vizCustom").value = settings.vizCustom;
+  $("optBlur").value = settings.blur; $("optBlurVal").textContent = `${settings.blur}px`;
+  $("optGain").value = settings.gain; $("optGainVal").textContent = `${settings.gain}%`;
+  $("clientId").value = settings.clientId;
+}
+const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg" });
+
+// Applies side effects for settings that talk to the Rust side.
+function applySystemSettings(changed) {
+  if (changed.includes("closeToTray")) invoke("set_close_to_tray", { on: settings.closeToTray }).catch(() => {});
+  if (changed.includes("hideSpotify")) invoke("set_hide_spotify", { on: settings.hideSpotify }).catch(() => {});
+  if (changed.includes("builtIn")) {
+    if (settings.builtIn) { sdk.failed = false; startBuiltInPlayer(); }
+    else { sdk.player?.disconnect(); sdk.player = null; sdk.deviceId = null; }
+  }
+  if (changed.includes("accentMode") && settings.accentMode === "album" && player.item) {
+    const img = player.item.album?.images?.at(-1)?.url || player.item.album?.images?.[0]?.url;
+    if (img) tintFrom(img);
+  }
+}
+function updateSetting(key, value) {
+  settings[key] = value; saveSettings(); applyAppearance(); applySystemSettings([key]); syncSettingsUI();
+}
+
+function showSection(name) {
+  for (const b of document.querySelectorAll("#setNav button")) b.classList.toggle("active", b.dataset.sec === name);
+  for (const sec of document.querySelectorAll(".set-sec")) sec.classList.toggle("active", sec.dataset.sec === name);
+  $("setMain").scrollTop = 0;
+}
+
+function filterSettings() {
+  const q = $("setSearch").value.trim().toLowerCase();
+  const modal = document.querySelector(".settings-modal");
+  modal.classList.toggle("searching", !!q);
+  let any = false;
+  for (const sec of document.querySelectorAll(".set-sec")) {
+    let hit = false;
+    for (const item of sec.querySelectorAll(".set-item")) {
+      const match = !q || (item.dataset.k + " " + item.textContent).toLowerCase().includes(q);
+      item.classList.toggle("miss", !match);
+      hit = hit || match;
+    }
+    sec.classList.toggle("miss", !hit);
+    any = any || hit;
+  }
+  $("setEmpty").hidden = !q || any;
+}
+
+const EXPORT_KEYS = ["theme", "beatGlow", "blur", "accentMode", "accentColor", "bgWave", "glow", "frosted", "visualizer", "audioSource", "vizStyle", "vizColors", "vizCustom", "gain", "fps60", "pauseBg"];
+async function exportSettings() {
+  const data = Object.fromEntries(EXPORT_KEYS.map((k) => [k, settings[k]]));
+  const code = "SONQUELL-" + btoa(JSON.stringify(data));
+  try { await navigator.clipboard.writeText(code); toast("Settings code copied. Send it to a friend"); }
+  catch { $("importCode").value = code; toast("Couldn't copy. The code is in the import box, copy it from there"); }
+}
+function importSettings() {
+  const raw = $("importCode").value.trim();
+  try {
+    if (!raw.startsWith("SONQUELL-")) throw 0;
+    const data = JSON.parse(atob(raw.slice(9)));
+    const changed = [];
+    for (const k of EXPORT_KEYS) if (k in data && typeof data[k] === typeof settings[k]) { settings[k] = data[k]; changed.push(k); }
+    if (!changed.length) throw 0;
+    saveSettings(); applyAppearance(); applySystemSettings(changed); syncSettingsUI();
+    $("importCode").value = "";
+    toast("Settings imported");
+  } catch { toast("That code doesn't look right. Copy the whole thing, starting with SONQUELL-"); }
+}
+function resetSettings(sections) {
+  const changed = [];
+  for (const sec of sections) for (const [k, v] of Object.entries(SECTION_DEFAULTS[sec])) { settings[k] = v; changed.push(k); }
+  saveSettings(); applyAppearance(); applySystemSettings(changed); syncSettingsUI();
 }
 
 function bindSettings() {
@@ -1697,34 +1817,50 @@ function bindSettings() {
   $("btnCloseSettings").addEventListener("click", close);
   $("settings").addEventListener("click", (e) => { if (e.target.id === "settings") close(); });
 
-  $("clientId").value = settings.clientId;
+  syncSettingsUI();
   $("clientId").addEventListener("input", () => { settings.clientId = $("clientId").value.trim(); saveSettings(); });
   $("btnLogin").addEventListener("click", () => (auth ? (logout(), switchTab(view.tab)) : login()));
 
-  const toggles = { optFree: "freeMode", optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optFps60: "fps60" };
-  for (const [id, key] of Object.entries(toggles)) {
-    $(id).checked = settings[key];
-    $(id).addEventListener("change", () => {
-      settings[key] = $(id).checked; saveSettings(); applyAppearance();
-      if (key === "closeToTray") invoke("set_close_to_tray", { on: settings.closeToTray }).catch(() => {});
-      if (key === "hideSpotify") invoke("set_hide_spotify", { on: settings.hideSpotify }).catch(() => {});
-      if (key === "builtIn") {
-        if (settings.builtIn) { sdk.failed = false; startBuiltInPlayer(); }
-        else { sdk.player?.disconnect(); sdk.player = null; sdk.deviceId = null; }
-      }
-    });
+  for (const [id, key] of Object.entries(settingsToggles())) {
+    $(id).addEventListener("change", () => updateSetting(key, $(id).checked));
   }
-  for (const b of document.querySelectorAll(".theme-opt")) {
-    b.addEventListener("click", () => { settings.theme = b.dataset.theme; saveSettings(); applyAppearance(); });
-  }
-  for (const b of document.querySelectorAll("#vizStyles button")) {
-    b.addEventListener("click", () => { settings.vizStyle = b.dataset.style; saveSettings(); applyAppearance(); });
-  }
+  for (const b of document.querySelectorAll(".theme-opt")) b.addEventListener("click", () => updateSetting("theme", b.dataset.theme));
+  for (const b of document.querySelectorAll("#vizStyles button")) b.addEventListener("click", () => updateSetting("vizStyle", b.dataset.style));
+  for (const b of document.querySelectorAll("#vizColors button")) b.addEventListener("click", () => updateSetting("vizColors", b.dataset.pal));
+  for (const b of $("accentMode").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("accentMode", b.dataset.v));
+  for (const b of $("audioSource").querySelectorAll("button")) b.addEventListener("click", () => { updateSetting("audioSource", b.dataset.v); setTimeout(showAudioStatus, 2500); });
+  for (const b of $("fpsMode").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("fps60", b.dataset.v === "60"));
+  $("accentColor").addEventListener("input", () => updateSetting("accentColor", $("accentColor").value));
+  $("vizCustom").addEventListener("input", () => updateSetting("vizCustom", $("vizCustom").value));
+  $("optBlur").addEventListener("input", () => updateSetting("blur", +$("optBlur").value));
+  $("optGain").addEventListener("input", () => updateSetting("gain", +$("optGain").value));
+
+  for (const b of document.querySelectorAll("#setNav button")) b.addEventListener("click", () => { $("setSearch").value = ""; filterSettings(); showSection(b.dataset.sec); if (b.dataset.sec === "visualizer") showAudioStatus(); });
+  $("setSearch").addEventListener("input", filterSettings);
+  for (const b of document.querySelectorAll(".sec-reset")) b.addEventListener("click", () => { resetSettings([b.dataset.reset]); toast("Back to default"); });
+  $("btnResetAll").addEventListener("click", () => {
+    if ($("btnResetAll").dataset.armed) { delete $("btnResetAll").dataset.armed; $("btnResetAll").textContent = "Reset all"; resetSettings(Object.keys(SECTION_DEFAULTS)); toast("All settings reset"); return; }
+    $("btnResetAll").dataset.armed = "1"; $("btnResetAll").textContent = "Click again to confirm";
+    setTimeout(() => { delete $("btnResetAll").dataset.armed; $("btnResetAll").textContent = "Reset all"; }, 4000);
+  });
+  $("btnExport").addEventListener("click", exportSettings);
+  $("btnImport").addEventListener("click", importSettings);
+  $("importCode").addEventListener("keydown", (e) => { if (e.key === "Enter") importSettings(); });
+
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if (vizFull) setVizFull(false); else close();
   });
   if (!auth) open();
+}
+
+async function showAudioStatus() {
+  const el = $("audioSrcStatus");
+  if (settings.audioSource !== "spotify") { el.textContent = "Reacts to everything your PC plays"; return; }
+  const st = await invoke("audio_source_status").catch(() => "");
+  el.textContent = st === "spotify" ? "Listening to Spotify only"
+    : st === "fallback" ? "Spotify isn't running, or this Windows version can't do it. Using all PC audio for now"
+    : "Spotify only ignores games, Discord and other sounds";
 }
 
 // ---------- wiring ----------
@@ -1776,7 +1912,7 @@ function bindUI() {
   $("newPlName").addEventListener("keydown", (e) => { if (e.key === "Enter") createPlaylistAndAdd(); });
   document.addEventListener("click", closeAddMenu);
   addEventListener("focus", checkClipboard);
-  $("btnVizFull").addEventListener("click", (e) => { e.stopPropagation(); setVizFull(true); });
+  $("btnVizFull").addEventListener("click", (e) => { e.stopPropagation(); setVizFull(!vizFull); });
   $("vizCard").addEventListener("dblclick", () => setVizFull(!vizFull));
   $("lyricsScroll").addEventListener("wheel", () => (userScrollUntil = Date.now() + 3000), { passive: true });
   $("btnNext").addEventListener("click", () => skip(1));
@@ -1800,6 +1936,8 @@ function bindUI() {
     if (e.code === "ArrowLeft" && e.ctrlKey) skip(-1);
   });
   document.addEventListener("visibilitychange", applyAppearance);
+  addEventListener("focus", () => { appFocused = true; if (settings.pauseBg) applyAppearance(); });
+  addEventListener("blur", () => { appFocused = false; if (settings.pauseBg) applyAppearance(); });
 }
 
 listen("spectrum", (e) => Viz.feed(e.payload));

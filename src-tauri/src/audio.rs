@@ -11,6 +11,18 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
+/// Listen to the Spotify app only (Windows 10 2004+), instead of everything the PC plays.
+pub static SPOTIFY_ONLY: AtomicBool = AtomicBool::new(true);
+/// 0 = all PC audio, 1 = Spotify only, 2 = Spotify only wanted but not available (fell back)
+static SOURCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn status() -> &'static str {
+    match SOURCE.load(Ordering::Relaxed) {
+        1 => "spotify",
+        2 => "fallback",
+        _ => "all",
+    }
+}
 static STREAM_FAILED: AtomicBool = AtomicBool::new(false);
 
 const N: usize = 2048;
@@ -56,11 +68,19 @@ pub fn start(app: AppHandle) {
 /// Keeps a loopback stream open on the current default output device and
 /// reopens it if the device changes (e.g. switching to headphones).
 fn capture_loop(ring: Arc<Mutex<Ring>>) {
+    let mut app_failed_at: Option<Instant> = None;
     loop {
         if !ENABLED.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(300));
             continue;
         }
+        if SPOTIFY_ONLY.load(Ordering::Relaxed)
+            && app_failed_at.map_or(true, |t| t.elapsed() > Duration::from_secs(60))
+            && run_spotify_capture(&ring, &mut app_failed_at)
+        {
+            continue;
+        }
+        SOURCE.store(if SPOTIFY_ONLY.load(Ordering::Relaxed) { 2 } else { 0 }, Ordering::Relaxed);
         STREAM_FAILED.store(false, Ordering::Relaxed);
         match open_stream(ring.clone()) {
             Some((stream, name)) => {
@@ -72,6 +92,7 @@ fn capture_loop(ring: Arc<Mutex<Ring>>) {
                     if current.as_deref() != Some(name.as_str())
                         || STREAM_FAILED.load(Ordering::Relaxed)
                         || !ENABLED.load(Ordering::Relaxed)
+                        || (app_failed_at.map_or(true, |t| t.elapsed() > Duration::from_secs(60)) && spotify_mode_ready())
                     {
                         break;
                     }
@@ -81,6 +102,127 @@ fn capture_loop(ring: Arc<Mutex<Ring>>) {
             None => std::thread::sleep(Duration::from_secs(3)),
         }
     }
+}
+
+/// Captures Spotify only while it's running. Returns false if Spotify isn't running.
+#[cfg(windows)]
+fn run_spotify_capture(ring: &Arc<Mutex<Ring>>, failed_at: &mut Option<Instant>) -> bool {
+    let Some(pid) = spotify_root_pid() else { return false };
+    SOURCE.store(1, Ordering::Relaxed);
+    *failed_at = match app_loopback(pid, ring) {
+        Ok(()) => None,
+        Err(_) => Some(Instant::now()),
+    };
+    true
+}
+#[cfg(not(windows))]
+fn run_spotify_capture(_ring: &Arc<Mutex<Ring>>, _failed_at: &mut Option<Instant>) -> bool {
+    false
+}
+
+/// True when "Spotify only" is on and Spotify is running, so the all-audio stream should hand over.
+fn spotify_mode_ready() -> bool {
+    #[cfg(windows)]
+    {
+        SPOTIFY_ONLY.load(Ordering::Relaxed) && spotify_root_pid().is_some()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// The main Spotify.exe (the one whose parent isn't Spotify). Capturing it with
+/// include_tree also covers the child process that actually plays the audio.
+#[cfg(windows)]
+fn spotify_root_pid() -> Option<u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut found: Vec<(u32, u32)> = Vec::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        if Process32FirstW(snap, &mut e) != 0 {
+            loop {
+                let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                let name = String::from_utf16_lossy(&e.szExeFile[..len]);
+                if name.eq_ignore_ascii_case("spotify.exe") {
+                    found.push((e.th32ProcessID, e.th32ParentProcessID));
+                }
+                if Process32NextW(snap, &mut e) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+    }
+    let pids: Vec<u32> = found.iter().map(|f| f.0).collect();
+    found.iter().find(|(_, parent)| !pids.contains(parent)).map(|f| f.0)
+}
+
+/// Captures only Spotify's audio (process loopback). Returns when the mode is switched,
+/// capture is turned off, or Spotify restarts.
+#[cfg(windows)]
+fn app_loopback(pid: u32, ring: &Arc<Mutex<Ring>>) -> Result<(), wasapi::WasapiError> {
+    use std::collections::VecDeque;
+    use wasapi::{AudioClient, Direction, SampleType, StreamMode, WaveFormat};
+    let _ = wasapi::initialize_mta();
+    let format = WaveFormat::new(32, 32, SampleType::Float, 48_000, 2, None);
+    let mut client = AudioClient::new_application_loopback_client(pid, true)?;
+    client.initialize_client(
+        &format,
+        Direction::Capture,
+        StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 },
+        None,
+    )?;
+    let event = client.set_get_eventhandle()?;
+    let capture = client.get_audiocaptureclient()?;
+    if let Ok(mut r) = ring.lock() {
+        r.rate = 48_000.0;
+    }
+    client.start_stream()?;
+    let mut queue: VecDeque<u8> = VecDeque::new();
+    let mut samples: Vec<f32> = Vec::new();
+    let mut checked = Instant::now();
+    let result = loop {
+        if !ENABLED.load(Ordering::Relaxed) || !SPOTIFY_ONLY.load(Ordering::Relaxed) {
+            break Ok(());
+        }
+        if checked.elapsed() > Duration::from_secs(3) {
+            checked = Instant::now();
+            if spotify_root_pid() != Some(pid) {
+                break Ok(());
+            }
+        }
+        // Times out while Spotify is paused; that's fine.
+        let _ = event.wait_for_event(250);
+        loop {
+            match capture.get_next_packet_size() {
+                Ok(Some(n)) if n > 0 => {
+                    if let Err(e) = capture.read_from_device_to_deque(&mut queue) {
+                        return Err(e);
+                    }
+                }
+                Ok(_) => break,
+                Err(e) => return Err(e),
+            }
+        }
+        let usable = queue.len() - queue.len() % 8;
+        if usable > 0 {
+            samples.clear();
+            let bytes: Vec<u8> = queue.drain(..usable).collect();
+            samples.extend(bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
+            push(ring, &samples, 2, |s| s);
+        }
+    };
+    let _ = client.stop_stream();
+    result
 }
 
 fn push<T: Copy>(ring: &Mutex<Ring>, data: &[T], channels: usize, to_f32: fn(T) -> f32) {

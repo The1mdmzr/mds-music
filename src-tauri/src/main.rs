@@ -376,6 +376,16 @@ fn show_spotify() -> Result<(), String> {
 
 /// Turns the audio analysis on or off (off = no CPU used by the visualizer).
 #[tauri::command]
+fn set_audio_source(spotify_only: bool) {
+    audio::SPOTIFY_ONLY.store(spotify_only, Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn audio_source_status() -> &'static str {
+    audio::status()
+}
+
+#[tauri::command]
 fn set_visualizer(on: bool) {
     audio::ENABLED.store(on, Ordering::Relaxed);
 }
@@ -460,7 +470,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
         .build(tauri::generate_context!())
         .expect("error while running Sonquell")
         .run(|_app, event| {

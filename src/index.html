@@ -54,6 +54,7 @@
     <section class="panel player">
       <div class="stage">
         <div class="cover-wrap">
+          <div class="cover-glow" id="coverGlow"></div>
           <div class="cover empty" id="coverEmpty">
             <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
           </div>
@@ -63,8 +64,9 @@
         <div class="viz-card" id="vizCard">
           <canvas id="viz"></canvas>
           <canvas id="vizGL"></canvas>
-          <button class="viz-expand" id="btnVizFull" title="Full screen (double-click)">
-            <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          <button class="viz-expand" id="btnVizFull" title="Full screen">
+            <svg class="ico-max" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+            <svg class="ico-min" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
           </button>
           <div class="viz-info">
             <img id="vizInfoArt" alt="" />
@@ -120,68 +122,163 @@
 
   <!-- settings -->
   <div class="modal-backdrop" id="settings">
-    <div class="modal panel">
-      <div class="modal-head">
+    <div class="modal panel settings-modal">
+      <aside class="set-side">
         <h2>Settings</h2>
-        <button class="icon-btn" id="btnCloseSettings" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
-      </div>
+        <div class="set-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="setSearch" type="text" placeholder="Search settings" spellcheck="false" autocomplete="off" /></div>
+        <nav class="set-nav" id="setNav">
+          <button data-sec="account" class="active"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.2-4 4.4-6 8-6s6.8 2 8 6"/></svg>Account</button>
+          <button data-sec="appearance"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.9 1.2-1.8-.5-1-.1-2.2 1.1-2.2H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/></svg>Appearance</button>
+          <button data-sec="visualizer"><svg viewBox="0 0 24 24"><path d="M3 12h2l2-6 3 12 3-9 2 5 2-2h4"/></svg>Visualizer</button>
+          <button data-sec="playback"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7L8 5Z"/></svg>Playback</button>
+          <button data-sec="updates"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v4h-4"/></svg>Updates</button>
+          <button data-sec="backup"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Backup</button>
+        </nav>
+      </aside>
+      <div class="set-main" id="setMain">
+        <button class="icon-btn set-close" id="btnCloseSettings" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
 
-      <h3>Account</h3>
-      <div class="card">
-        <div class="account-row">
-          <img id="avatar" class="avatar" alt="" hidden />
-          <div class="account-text">
-            <div id="accountName">Not logged in</div>
-            <div class="sub" id="accountSub">Add your Client ID, then log in</div>
+        <section class="set-sec active" data-sec="account">
+          <div class="sec-head"><h3>Account</h3></div>
+          <div class="set-item" data-k="account log in spotify">
+            <div class="card">
+              <div class="account-row">
+                <img id="avatar" class="avatar" alt="" hidden />
+                <div class="account-text">
+                  <div id="accountName">Not logged in</div>
+                  <div class="sub" id="accountSub">Add your Client ID, then log in</div>
+                </div>
+                <button class="pill" id="btnLogin">Log in</button>
+              </div>
+            </div>
+            <div class="acct-buttons">
+              <button class="pill" id="btnDiag">Check connection</button>
+              <button class="pill" id="btnMorePeople">Add more people…</button>
+            </div>
+            <div class="diag" id="diagOut" hidden></div>
           </div>
-          <button class="pill" id="btnLogin">Log in</button>
-        </div>
+          <div class="set-item" data-k="client id redirect">
+            <label class="field">
+              <span>Spotify Client ID</span>
+              <input id="clientId" type="text" spellcheck="false" autocomplete="off" placeholder="Paste from developer.spotify.com/dashboard" />
+            </label>
+            <p class="hint">Redirect URI in your Spotify app: <code>http://127.0.0.1:8888/callback</code></p>
+          </div>
+        </section>
+
+        <section class="set-sec" data-sec="appearance">
+          <div class="sec-head"><h3>Appearance</h3><button class="link-btn sec-reset" data-reset="appearance">Reset to default</button></div>
+          <div class="set-item" data-k="theme">
+            <div class="set-label">Theme</div>
+            <div class="themes" id="themes">
+              <button class="theme-opt" data-theme="glass"><span class="sw sw-glass"></span>Glass</button>
+              <button class="theme-opt" data-theme="xmb"><span class="sw sw-xmb"></span>PS3</button>
+              <button class="theme-opt" data-theme="midnight"><span class="sw sw-midnight"></span>Midnight</button>
+              <button class="theme-opt" data-theme="frost"><span class="sw sw-frost"></span>Frost</button>
+              <button class="theme-opt" data-theme="synthwave"><span class="sw sw-synthwave"></span>Synthwave</button>
+              <button class="theme-opt" data-theme="forest"><span class="sw sw-forest"></span>Forest</button>
+              <button class="theme-opt" data-theme="bloodmoon"><span class="sw sw-bloodmoon"></span>Blood moon</button>
+              <button class="theme-opt" data-theme="album"><span class="sw sw-album"></span>Album</button>
+            </div>
+          </div>
+          <div class="set-item set-row" data-k="accent color album">
+            <div><b>Accent color</b><span>Follow each song's album art, or pick your own</span></div>
+            <div class="seg small" id="accentMode"><button data-v="album">Album</button><button data-v="custom">Custom</button></div>
+            <input type="color" id="accentColor" class="color-in" />
+          </div>
+          <div class="set-item set-row" data-k="glass blur">
+            <div><b>Glass blur</b><span>How frosted the panels look</span></div>
+            <input type="range" id="optBlur" min="0" max="40" step="1" /><span class="val" id="optBlurVal"></span>
+          </div>
+          <label class="set-item toggle" data-k="beat glow album art pulse"><div><b>Beat glow on album art</b><span>The cover glows and pulses with the music</span></div><input type="checkbox" id="optBeatGlow" /></label>
+          <label class="set-item toggle" data-k="moving background waves"><div><b>Moving background</b><span>Flowing waves behind everything</span></div><input type="checkbox" id="optBgWave" /></label>
+          <label class="set-item toggle" data-k="cover glow background blur"><div><b>Album art background</b><span>Blur the cover art into the background</span></div><input type="checkbox" id="optGlow" /></label>
+          <label class="set-item toggle" data-k="frosted panels gpu"><div><b>Frosted panels</b><span>Turn off to save GPU</span></div><input type="checkbox" id="optFrosted" /></label>
+        </section>
+
+        <section class="set-sec" data-sec="visualizer">
+          <div class="sec-head"><h3>Visualizer</h3><button class="link-btn sec-reset" data-reset="visualizer">Reset to default</button></div>
+          <label class="set-item toggle" data-k="visualizer show"><div><b>Show visualizer</b><span>Next to the album art. Full screen button is in its bottom-right corner</span></div><input type="checkbox" id="optVisualizer" /></label>
+          <div class="set-item set-row" data-k="audio source spotify only pc sound">
+            <div><b>Audio source</b><span id="audioSrcStatus">Spotify only ignores games, Discord and other sounds</span></div>
+            <div class="seg small" id="audioSource"><button data-v="spotify">Spotify only</button><button data-v="all">All PC audio</button></div>
+          </div>
+          <div class="set-item" data-k="visualizer style">
+            <div class="set-label">Style</div>
+            <div class="viz-grid" id="vizStyles">
+              <button data-style="valley">Valley</button>
+              <button data-style="aurora">Aurora</button>
+              <button data-style="ribbon">Ribbon</button>
+              <button data-style="bars">Bars</button>
+              <button data-style="mirror">Mirror</button>
+              <button data-style="circle">Circle</button>
+              <button data-style="line">Wave line</button>
+              <button data-style="particles">Particles</button>
+              <button data-style="terrain">Terrain</button>
+              <button data-style="retro">Retro</button>
+            </div>
+          </div>
+          <div class="set-item" data-k="visualizer colors palette">
+            <div class="set-label">Colors</div>
+            <div class="pal-grid" id="vizColors">
+              <button data-pal="album"><i style="background:conic-gradient(var(--accent),#fff,var(--accent))"></i>Album</button>
+              <button data-pal="neon"><i style="background:linear-gradient(90deg,#00f0ff,#ff00e6,#fffa3c)"></i>Neon</button>
+              <button data-pal="sunset"><i style="background:linear-gradient(90deg,#ff7a3d,#ff3d77,#ffc14d)"></i>Sunset</button>
+              <button data-pal="ice"><i style="background:linear-gradient(90deg,#a0e8ff,#5ab8ff,#ebf8ff)"></i>Ice</button>
+              <button data-pal="toxic"><i style="background:linear-gradient(90deg,#7dff4d,#2bff9e,#d9ff3d)"></i>Toxic</button>
+              <button data-pal="ember"><i style="background:linear-gradient(90deg,#ff5028,#ffa028,#ffe696)"></i>Ember</button>
+              <button data-pal="ocean"><i style="background:linear-gradient(90deg,#0078ff,#00dcc8,#78fff0)"></i>Ocean</button>
+              <button data-pal="mono"><i style="background:linear-gradient(90deg,#fff,#8c8c96)"></i>Mono</button>
+              <button data-pal="rainbow"><i style="background:linear-gradient(90deg,#f44,#fd4,#4f8,#4cf,#a4f)"></i>Rainbow</button>
+              <button data-pal="custom"><i id="customSw"></i>Custom</button>
+            </div>
+            <div class="set-row" id="customRow"><div><b>Custom color</b></div><input type="color" id="vizCustom" class="color-in" /></div>
+          </div>
+          <div class="set-item set-row" data-k="sensitivity">
+            <div><b>Sensitivity</b><span>How hard it reacts to the music</span></div>
+            <input type="range" id="optGain" min="50" max="200" step="5" /><span class="val" id="optGainVal"></span>
+          </div>
+          <div class="set-item set-row" data-k="fps frame rate gpu">
+            <div><b>Frame rate</b><span>30 fps is lighter on the GPU</span></div>
+            <div class="seg small" id="fpsMode"><button data-v="60">60 fps</button><button data-v="30">30 fps</button></div>
+          </div>
+          <label class="set-item toggle" data-k="pause gaming focus background"><div><b>Pause when in the background</b><span>Stops animations while you're in a game or another app, to save GPU</span></div><input type="checkbox" id="optPauseBg" /></label>
+        </section>
+
+        <section class="set-sec" data-sec="playback">
+          <div class="sec-head"><h3>Playback</h3><button class="link-btn sec-reset" data-reset="playback">Reset to default</button></div>
+          <label class="set-item toggle" data-k="free spotify premium"><div><b>Free Spotify account (no Premium)</b><span>Turns on by itself if Spotify says the account isn't Premium. Play, pause and skip use media keys; songs open in Spotify</span></div><input type="checkbox" id="optFree" /></label>
+          <label class="set-item toggle" data-k="hide spotify taskbar alt tab"><div><b>Hide the Spotify app</b><span>Removes Spotify from the taskbar and Alt+Tab while it plays in the background</span></div><input type="checkbox" id="optHideSpotify" /></label>
+          <label class="set-item toggle" data-k="open spotify when needed"><div><b>Open Spotify when needed</b><span>Starts Spotify minimized if nothing is available to play on</span></div><input type="checkbox" id="optOpenSpotify" /></label>
+          <label class="set-item toggle" data-k="start with windows startup"><div><b>Start with Windows</b><span>Opens quietly in the tray when your PC starts</span></div><input type="checkbox" id="optAutostart" /></label>
+          <label class="set-item toggle" data-k="close to tray"><div><b>Close to system tray</b><span>The close button keeps Sonquell running in the tray. Right-click the tray icon to quit</span></div><input type="checkbox" id="optTray" /></label>
+          <label class="set-item toggle" data-k="copied links clipboard"><div><b>Open copied Spotify links</b><span>When you copy a link a friend sent, offer to play it here</span></div><input type="checkbox" id="optClipboard" /></label>
+          <label class="set-item toggle" data-k="play inside built in experimental"><div><b>Play inside Sonquell (experimental)</b><span>Spotify's copy protection usually blocks this. Turns itself off if songs skip</span></div><input type="checkbox" id="optBuiltIn" /></label>
+        </section>
+
+        <section class="set-sec" data-sec="updates">
+          <div class="sec-head"><h3>Updates</h3></div>
+          <div class="set-item" data-k="version update"><div class="card row-between"><span>Version <b id="appVersion">…</b> <span class="sub" id="updateStatus"></span></span><button class="pill" id="btnCheckUpdate">Check for updates</button></div></div>
+          <label class="set-item toggle" data-k="auto update automatically"><div><b>Install updates automatically</b><span>New versions install on their own when the app starts (signed, from the official release only)</span></div><input type="checkbox" id="optAutoUpdate" /></label>
+        </section>
+
+        <section class="set-sec" data-sec="backup">
+          <div class="sec-head"><h3>Backup</h3></div>
+          <div class="set-item set-row" data-k="export share settings">
+            <div><b>Export settings</b><span>Copies your theme and visualizer setup as a code you can send to friends</span></div>
+            <button class="pill" id="btnExport">Copy code</button>
+          </div>
+          <div class="set-item" data-k="import settings code">
+            <div class="set-row"><div><b>Import settings</b><span>Paste a code from a friend</span></div></div>
+            <div class="party-row"><input id="importCode" placeholder="SONQUELL-..." spellcheck="false" autocomplete="off" /><button class="pill" id="btnImport">Import</button></div>
+          </div>
+          <div class="set-item set-row" data-k="reset all default">
+            <div><b>Reset everything</b><span>Puts every setting back to default. You stay logged in</span></div>
+            <button class="pill danger" id="btnResetAll">Reset all</button>
+          </div>
+        </section>
+        <div class="set-empty" id="setEmpty" hidden>No settings match that search</div>
       </div>
-      <div class="acct-buttons">
-        <button class="pill" id="btnDiag">Check connection</button>
-        <button class="pill" id="btnMorePeople">Add more people…</button>
-      </div>
-      <div class="diag" id="diagOut" hidden></div>
-      <label class="field">
-        <span>Spotify Client ID</span>
-        <input id="clientId" type="text" spellcheck="false" autocomplete="off" placeholder="Paste from developer.spotify.com/dashboard" />
-      </label>
-      <p class="hint">Redirect URI in your Spotify app: <code>http://127.0.0.1:8888/callback</code></p>
-
-      <h3>Updates</h3>
-      <div class="card row-between"><span>Version <b id="appVersion">…</b> <span class="sub" id="updateStatus"></span></span><button class="pill" id="btnCheckUpdate">Check for updates</button></div>
-      <label class="toggle"><div><b>Install updates automatically</b><span>New versions install on their own when the app starts (signed, from the official release only)</span></div><input type="checkbox" id="optAutoUpdate" /></label>
-
-      <h3>Theme</h3>
-      <div class="themes" id="themes">
-        <button class="theme-opt" data-theme="glass"><span class="sw sw-glass"></span>Glass</button>
-        <button class="theme-opt" data-theme="xmb"><span class="sw sw-xmb"></span>PS3</button>
-        <button class="theme-opt" data-theme="midnight"><span class="sw sw-midnight"></span>Midnight</button>
-        <button class="theme-opt" data-theme="frost"><span class="sw sw-frost"></span>Frost</button>
-      </div>
-
-      <h3>Visualizer style</h3>
-      <div class="seg" id="vizStyles">
-        <button data-style="valley">Valley</button>
-        <button data-style="aurora">Aurora</button>
-        <button data-style="ribbon">Ribbon</button>
-      </div>
-
-      <h3>Playback</h3>
-      <label class="toggle"><div><b>Play inside Sonquell (experimental)</b><span>Spotify's copy protection usually blocks this outside a browser. Turns itself off if songs skip</span></div><input type="checkbox" id="optBuiltIn" /></label>
-      <label class="toggle"><div><b>Open copied Spotify links</b><span>When you copy a link a friend sent, offer to play it here</span></div><input type="checkbox" id="optClipboard" /></label>
-      <label class="toggle"><div><b>Free Spotify account (no Premium)</b><span>Turns on by itself if Spotify says the account isn't Premium. Play, pause and skip use media keys; songs open in Spotify</span></div><input type="checkbox" id="optFree" /></label>
-      <label class="toggle"><div><b>Start with Windows</b><span>Opens quietly in the tray when your PC starts</span></div><input type="checkbox" id="optAutostart" /></label>
-      <label class="toggle"><div><b>Close to system tray</b><span>The close button keeps Sonquell running in the tray (bottom-right, by the clock). Right-click the tray icon to quit</span></div><input type="checkbox" id="optTray" /></label>
-      <label class="toggle"><div><b>Hide the Spotify app</b><span>Removes Spotify from the taskbar and Alt+Tab while it plays in the background. Turn off, or close Sonquell, to get it back</span></div><input type="checkbox" id="optHideSpotify" /></label>
-      <label class="toggle"><div><b>Open Spotify when needed</b><span>Starts Spotify minimized if nothing is available to play on</span></div><input type="checkbox" id="optOpenSpotify" /></label>
-
-      <h3>Appearance</h3>
-      <label class="toggle"><div><b>Visualizer</b><span>Ribbon next to the cover, reacts to your PC's audio</span></div><input type="checkbox" id="optVisualizer" /></label>
-      <label class="toggle"><div><b>Moving background</b><span>Flowing waves behind everything</span></div><input type="checkbox" id="optBgWave" /></label>
-      <label class="toggle"><div><b>Cover glow</b><span>Blur the cover art into the background</span></div><input type="checkbox" id="optGlow" /></label>
-      <label class="toggle"><div><b>Frosted panels</b><span>Turn off to save GPU</span></div><input type="checkbox" id="optFrosted" /></label>
-      <label class="toggle"><div><b>60 fps animation</b><span>Off = 30 fps, lighter on the GPU</span></div><input type="checkbox" id="optFps60" /></label>
     </div>
   </div>
 

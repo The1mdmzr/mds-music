@@ -12,6 +12,17 @@ const Viz = (() => {
   let theme = "glass";
   let style = "valley";
   let fps = 60, running = false, last = 0, t = 0;
+  let palette = "album", custom = [190, 120, 255], gain = 1, beatGlow = true, paused = false;
+  const PALETTES = {
+    neon: [[0, 240, 255], [255, 0, 230], [255, 250, 60]],
+    sunset: [[255, 122, 61], [255, 61, 119], [255, 193, 77]],
+    ice: [[160, 232, 255], [90, 184, 255], [235, 248, 255]],
+    toxic: [[125, 255, 77], [43, 255, 158], [217, 255, 61]],
+    mono: [[255, 255, 255], [200, 200, 210], [140, 140, 150]],
+    ember: [[255, 80, 40], [255, 160, 40], [255, 230, 150]],
+    ocean: [[0, 120, 255], [0, 220, 200], [120, 255, 240]],
+  };
+  const glowEl = document.getElementById("coverGlow");
 
   const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
   const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
@@ -157,7 +168,7 @@ const Viz = (() => {
         k ? g.lineTo(x, y) : g.moveTo(x, y);
       }
       const a = (edge ? 0.55 : 0.09 + (i % 7 === 3 ? 0.14 : 0)) * (0.75 + lv.level * 0.5) * L.cardAlpha;
-      g.strokeStyle = rgba(L.cardLine, a);
+      g.strokeStyle = rgba(palette === "album" ? L.cardLine : mix(colorAt(u), WHITE, 0.3), a);
       g.lineWidth = (edge ? 1.5 : 1) * d;
       g.stroke();
     }
@@ -190,17 +201,127 @@ const Viz = (() => {
     const f = (t) => { t = (t + 1) % 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; };
     return [f(h / 360 + 1 / 3) * 255, f(h / 360) * 255, f(h / 360 - 1 / 3) * 255];
   }
+  function hsl(h, s2, l) {
+    const q = l < 0.5 ? l * (1 + s2) : l + s2 - l * s2, p = 2 * l - q;
+    const f = (x) => { x = (x + 1) % 1; return x < 1 / 6 ? p + (q - p) * 6 * x : x < 1 / 2 ? q : x < 2 / 3 ? p + (q - p) * (2 / 3 - x) * 6 : p; };
+    return [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255];
+  }
+  // Visualizer colour for position f (0..1) in the chosen palette.
+  function colorAt(f) {
+    if (palette === "rainbow") return hsl(((t * 0.04 + f * 0.85) % 1 + 1) % 1, 0.9, 0.6);
+    if (palette === "custom") return hueShift(custom, f * 50 - 25);
+    const p = PALETTES[palette];
+    if (!p) { const drift = Math.sin(t * 0.05) * 25; return hueShift(accentShown, -35 + f * 90 + drift); }
+    const x = Math.max(0, Math.min(0.999, f)) * (p.length - 1), i = Math.floor(x);
+    return mix(p[i], p[Math.min(p.length - 1, i + 1)], x - i);
+  }
   function drawGL() {
-    const drift = Math.sin(t * 0.05) * 25; // slow colour drift, like the console
-    const a = hueShift(accentShown, drift);
     GLViz.render({
       bands, bass: lv.bass, level: lv.level, time: t, mode: style,
-      colA: mix(a, WHITE, 0.15),
-      colB: hueShift(accentShown, 55 + drift),
-      colC: hueShift(accentShown, -35 + drift).map((v) => v * 0.6),
+      colA: mix(colorAt(0.45), WHITE, 0.15),
+      colB: colorAt(1),
+      colC: colorAt(0).map((v) => v * 0.6),
     });
   }
-  const useGL = () => style !== "ribbon" && !!GLViz;
+  const GL_STYLES = ["valley", "aurora"];
+  const useGL = () => GL_STYLES.includes(style) && !!GLViz;
+
+  // ---------------- extra 2D styles ----------------
+  const parts = [];
+  let lastBeat = 0;
+  function bandAt(f) { const x = Math.max(0, Math.min(1, f)) * (BANDS - 7), i = Math.floor(x); return bands[i] * (1 - (x - i)) + bands[i + 1] * (x - i); }
+  function draw2D(L) {
+    const g = card.ctx, W = card.w, H = card.h, d = card.dpr;
+    if (!W || !H) return;
+    g.clearRect(0, 0, W, H);
+    g.globalCompositeOperation = L.blend;
+    const N = 40;
+    if (style === "bars" || style === "retro" || style === "mirror") {
+      const bw = W / N;
+      for (let i = 0; i < N; i++) {
+        const v = bandAt(i / N), c = colorAt(i / N);
+        const h = Math.max(2 * d, v * H * (style === "mirror" ? 0.46 : 0.86));
+        if (style === "retro") {
+          const seg = 6 * d, gap = 3 * d;
+          for (let y = 0; y < h; y += seg + gap) {
+            g.fillStyle = rgba(c, 0.35 + 0.65 * (y / H));
+            g.fillRect(i * bw + bw * 0.12, H * 0.94 - y - seg, bw * 0.76, seg);
+          }
+        } else if (style === "mirror") {
+          g.fillStyle = rgba(c, 0.9);
+          g.fillRect(i * bw + bw * 0.15, H / 2 - h, bw * 0.7, h * 2);
+        } else {
+          const gr = g.createLinearGradient(0, H, 0, H - h);
+          gr.addColorStop(0, rgba(c, 0.25)); gr.addColorStop(1, rgba(mix(c, WHITE, 0.25), 0.95));
+          g.fillStyle = gr;
+          g.fillRect(i * bw + bw * 0.15, H * 0.94 - h, bw * 0.7, h);
+        }
+      }
+    } else if (style === "circle") {
+      const R = Math.min(W, H) * (0.2 + lv.bass * 0.04), cx = W / 2, cy = H / 2, M = 64;
+      g.lineCap = "round";
+      g.lineWidth = Math.max(2 * d, (Math.PI * 2 * R / M) * 0.55);
+      for (let i = 0; i < M; i++) {
+        const f = i / M, v = bandAt(Math.abs(f * 2 - 1)), a = f * Math.PI * 2 - Math.PI / 2 + t * 0.1;
+        g.strokeStyle = rgba(colorAt(Math.abs(f * 2 - 1)), 0.9);
+        g.beginPath();
+        g.moveTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R);
+        g.lineTo(cx + Math.cos(a) * (R + 4 * d + v * Math.min(W, H) * 0.26), cy + Math.sin(a) * (R + 4 * d + v * Math.min(W, H) * 0.26));
+        g.stroke();
+      }
+      g.strokeStyle = rgba(colorAt(0.5), 0.35 + lv.level * 0.5);
+      g.lineWidth = 2 * d;
+      g.beginPath(); g.arc(cx, cy, R - 6 * d, 0, Math.PI * 2); g.stroke();
+    } else if (style === "line") {
+      for (let k = 0; k < 3; k++) {
+        g.beginPath();
+        for (let x = 0; x <= W; x += 3 * d) {
+          const f = x / W, env = Math.sin(Math.PI * f);
+          const y = H / 2 + Math.sin(f * (14 + k * 5) - t * (3 + k)) * bandAt(f) * H * 0.34 * env * (1 - k * 0.25);
+          x ? g.lineTo(x, y) : g.moveTo(x, y);
+        }
+        g.strokeStyle = rgba(colorAt(k / 2), 0.9 - k * 0.25);
+        g.lineWidth = (2.5 - k * 0.6) * d;
+        g.stroke();
+      }
+    } else if (style === "particles") {
+      const cx = W / 2, cy = H / 2;
+      if (lv.bass > 0.55 && t - lastBeat > 0.18) {
+        lastBeat = t;
+        for (let i = 0; i < 26 && parts.length < 400; i++) {
+          const a = Math.random() * Math.PI * 2, sp = (1 + Math.random() * 3) * d * (0.6 + lv.bass);
+          parts.push({ x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, l: 1, c: colorAt(Math.random()), s: (1 + Math.random() * 2.5) * d });
+        }
+      }
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i];
+        p.x += p.vx * (1 + lv.mid); p.y += p.vy * (1 + lv.mid); p.l -= 0.012;
+        if (p.l <= 0) { parts.splice(i, 1); continue; }
+        g.fillStyle = rgba(p.c, p.l);
+        g.fillRect(p.x, p.y, p.s, p.s);
+      }
+      const r = Math.min(W, H) * (0.06 + lv.bass * 0.08);
+      const gr = g.createRadialGradient(cx, cy, 0, cx, cy, r * 2.2);
+      gr.addColorStop(0, rgba(colorAt(0.5), 0.8)); gr.addColorStop(1, rgba(colorAt(0.5), 0));
+      g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, r * 2.2, 0, Math.PI * 2); g.fill();
+    } else if (style === "terrain") {
+      const rows = 16;
+      for (let r = rows - 1; r >= 0; r--) {
+        const depth = r / rows, yb = H * (0.32 + (1 - depth) * 0.6), spread = 0.35 + (1 - depth) * 0.9;
+        g.beginPath();
+        for (let i = 0; i <= 48; i++) {
+          const f = i / 48, x = W / 2 + (f - 0.5) * W * spread;
+          const v = bandAt(Math.abs(f * 2 - 1)) * Math.sin(Math.PI * f);
+          const y = yb - v * H * 0.22 * (1 - depth * 0.6) - Math.sin(f * 9 + t * 1.5 + r) * H * 0.01;
+          i ? g.lineTo(x, y) : g.moveTo(x, y);
+        }
+        g.strokeStyle = rgba(colorAt(depth), 0.25 + (1 - depth) * 0.7);
+        g.lineWidth = d * (1 + (1 - depth));
+        g.stroke();
+      }
+    }
+    g.globalCompositeOperation = "source-over";
+  }
 
   // ---------------- loop ----------------
   function frame(now) {
@@ -217,11 +338,16 @@ const Viz = (() => {
 
     const L = look();
     if (bg.on) drawBg(L);
-    if (card.on) useGL() ? drawGL() : drawCard(L);
+    if (card.on) useGL() ? drawGL() : style === "ribbon" ? drawCard(L) : draw2D(L);
+    if (glowEl) {
+      const k = beatGlow ? Math.min(1, lv.bass * 1.1 + lv.level * 0.3) : 0;
+      glowEl.style.opacity = (beatGlow ? 0.25 + k * 0.75 : 0).toFixed(3);
+      glowEl.style.transform = `scale(${(1 + k * 0.08).toFixed(3)})`;
+    }
   }
 
   function update() {
-    const want = (bg.on || card.on) && !document.hidden;
+    const want = (bg.on || card.on) && !document.hidden && !paused;
     if (!bg.on) bg.ctx.clearRect(0, 0, bg.w, bg.h);
     if (want && !running) { running = true; last = performance.now(); requestAnimationFrame(frame); }
     if (!want) running = false;
@@ -229,9 +355,15 @@ const Viz = (() => {
 
   return {
     feed(p) {
-      target.bass = p.bass; target.mid = p.mid; target.high = p.high; target.level = p.level;
-      if (p.bands) for (let i = 0; i < BANDS && i < p.bands.length; i++) bandTarget[i] = p.bands[i];
+      const k = (v) => Math.min(1, v * gain);
+      target.bass = k(p.bass); target.mid = k(p.mid); target.high = k(p.high); target.level = k(p.level);
+      if (p.bands) for (let i = 0; i < BANDS && i < p.bands.length; i++) bandTarget[i] = k(p.bands[i]);
     },
+    setPalette(name, c) { palette = name; if (c) custom = c; },
+    setGain(v) { gain = v; },
+    setBeatGlow(on) { beatGlow = on; if (!on && glowEl) glowEl.style.opacity = "0"; },
+    setPaused(on) { paused = on; update(); },
+    colorAt: (f) => colorAt(f),
     setColor(c) { accent = c; },
     setTheme(name) { theme = name; },
     setStyle(name) { style = name; },
