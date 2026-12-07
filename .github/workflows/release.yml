@@ -1,10 +1,11 @@
 name: Release
 
-# Builds the Windows installer and publishes a signed update.
-# Runs when a version tag (v1.2.3) is pushed, or manually from the Actions tab.
+# Builds the Windows installer and publishes a signed update as release v<version>.
+# Runs when the app version in tauri.conf.json changes on main, or manually from the Actions tab.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["src-tauri/tauri.conf.json", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions:

@@ -13,9 +13,8 @@ After that the app keeps itself up to date: it checks on start and installs new 
 - For more people, anyone can create their own app at developer.spotify.com/dashboard (redirect URI `http://127.0.0.1:8888/callback`, Web API ticked) and paste their own Client ID in Settings.
 
 ## Releasing an update (owner)
-1. Bump `version` in `src-tauri/tauri.conf.json`.
-2. Push a tag with the same version, for example `v0.2.1`.
-3. GitHub Actions builds the installer, signs the update and publishes the release. Installed apps pick it up automatically.
+1. Bump `version` in `src-tauri/tauri.conf.json` and push to `main`.
+2. GitHub Actions builds the installer, signs the update and publishes release `v<version>`. Installed apps pick it up automatically.
 
 Needs two repository secrets (Settings > Secrets and variables > Actions): `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep a backup of both. Without them, no update can be released.
 
