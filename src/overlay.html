@@ -5,7 +5,7 @@
 <title>Sonquell overlay</title>
 <style>
   html, body { margin: 0; background: transparent; overflow: hidden; font-family: "Segoe UI", system-ui, sans-serif; }
-  #wrap { position: absolute; left: 10px; top: 10px; transform-origin: top left; }
+  #wrap { position: absolute; left: 0; top: 0; transform-origin: top left; padding: 4px; }
   .card {
     --accent: 190, 120, 255;
     position: relative; box-sizing: border-box; overflow: hidden; color: #fff;
@@ -77,9 +77,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-// Served by Sonquell itself (OBS), or from the https copy on GitHub Pages (TikTok LIVE Studio),
-// which reads the same data from Sonquell on this PC.
-const STATE_URL = location.protocol === "https:" ? "http://127.0.0.1:8899/state" : "/state";
+const STATE_URL = "/state";
 const fmt = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 let track = null, base = 0, baseAt = 0, uri = "", target = [], shown = [], fails = 0, lastStyle = "";
 let style = { layout: "card", viz: "bars", art: true, artist: true, bar: true, bg: params.get("bg") !== "0", spin: false, color: null, scale: 100 };
@@ -98,13 +96,27 @@ function applyStyle(s) {
   b.toggle("no-artist", !style.artist);
   b.toggle("no-bar", !style.bar);
   $("viz").style.display = style.viz === "none" ? "none" : "";
-  $("wrap").style.transform = `scale(${(style.scale || 100) / 100})`;
   setAccent();
+  fit();
 }
 function setAccent() {
   const c = style.color || track?.accent;
   if (c) $("card").style.setProperty("--accent", c.join(","));
 }
+
+// Fill whatever size the source is set to, so text stays sharp at any resolution.
+function fit() {
+  const w = $("wrap");
+  w.style.transform = "none";
+  const cw = w.offsetWidth, ch = w.offsetHeight;
+  if (!cw || !ch) return;
+  const k = Math.min(innerWidth / cw, innerHeight / ch);
+  w.style.left = Math.max(0, (innerWidth - cw * k) / 2) + "px";
+  w.style.top = Math.max(0, (innerHeight - ch * k) / 2) + "px";
+  w.style.transform = `scale(${k})`;
+}
+addEventListener("resize", fit);
+new ResizeObserver(fit).observe(document.getElementById("card"));
 
 async function pull() {
   try {
@@ -145,31 +157,41 @@ function frame() {
     $("total").textContent = fmt(track.duration);
   }
   if (style.viz !== "none") {
-    const w = cv.width = cv.clientWidth, h = cv.height = cv.clientHeight;
-    const n = 40, acc = getComputedStyle($("card")).getPropertyValue("--accent");
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    const w = cv.width = Math.round(cv.clientWidth * dpr), h = cv.height = Math.round(cv.clientHeight * dpr);
+    const n = 28, acc = getComputedStyle($("card")).getPropertyValue("--accent").trim();
     for (let i = 0; i < n; i++) {
-      const src = target.length ? target[Math.min(target.length - 1, Math.floor(Math.pow(i / n, 1.2) * (target.length - 6)))] : 0;
-      shown[i] = (shown[i] || 0) + (src - (shown[i] || 0)) * (src > (shown[i] || 0) ? 0.5 : 0.12);
+      // bass in the middle, higher notes out to the sides
+      const f = Math.abs(((i + 0.5) / n) * 2 - 1);
+      const src = target.length ? target[Math.min(target.length - 1, Math.floor(Math.pow(f, 1.15) * (target.length - 8)))] : 0;
+      const cur = shown[i] || 0;
+      shown[i] = cur + (src - cur) * (src > cur ? 0.35 : 0.08);
     }
     g.clearRect(0, 0, w, h);
+    const grad = g.createLinearGradient(0, h, 0, 0);
+    grad.addColorStop(0, `rgba(${acc}, 0.05)`);
+    grad.addColorStop(0.6, `rgba(${acc}, 0.45)`);
+    grad.addColorStop(1, `rgba(${acc}, 0.7)`);
     if (style.viz === "wave") {
-      for (let k = 0; k < 2; k++) {
-        g.beginPath();
-        for (let x = 0; x <= w; x += 3) {
-          const f = x / w, i = Math.min(n - 1, Math.floor(f * n));
-          const y = h * 0.6 + Math.sin(f * (16 + k * 6) - performance.now() / (260 + k * 120)) * shown[i] * h * 0.45 * Math.sin(Math.PI * f);
-          x ? g.lineTo(x, y) : g.moveTo(x, y);
-        }
-        g.strokeStyle = `rgba(${acc}, ${0.6 - k * 0.3})`;
-        g.lineWidth = 2.5 - k;
-        g.stroke();
-      }
+      const pts = [];
+      for (let i = 0; i < n; i++) pts.push([((i + 0.5) / n) * w, h - Math.max(0.04, shown[i]) * h * 0.85]);
+      const curve = () => {
+        g.lineTo(0, pts[0][1]);
+        for (let i = 0; i < n - 1; i++) g.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+        g.lineTo(w, pts[n - 1][1]);
+      };
+      g.beginPath(); g.moveTo(0, h); curve(); g.lineTo(w, h); g.closePath();
+      g.fillStyle = grad; g.fill();
+      g.beginPath(); g.moveTo(0, pts[0][1]); curve();
+      g.strokeStyle = `rgba(${acc}, 0.9)`; g.lineWidth = 2 * dpr; g.stroke();
     } else {
-      const bw = w / n;
+      const bw = w / n, gap = bw * 0.28;
+      g.fillStyle = grad;
       for (let i = 0; i < n; i++) {
-        const bh = Math.max(2, shown[i] * h);
-        g.fillStyle = `rgba(${acc}, ${0.12 + shown[i] * 0.35})`;
-        g.fillRect(i * bw + 1, h - bh, bw - 2, bh);
+        const bh = Math.max(3 * dpr, shown[i] * h * 0.9), r = Math.min((bw - gap) / 2, bh / 2);
+        g.beginPath();
+        g.roundRect(i * bw + gap / 2, h - bh, bw - gap, bh + r, r);
+        g.fill();
       }
     }
   }

@@ -275,12 +275,13 @@
           <label class="set-item toggle" data-k="stream overlay obs tiktok live now playing"><div><b>Now playing overlay</b><span>Shows the cover, song, length and visualizer on your stream</span></div><input type="checkbox" id="optOverlay" /></label>
           <div id="overlayBox">
             <div class="set-item" data-k="overlay link obs tiktok">
+              <div class="set-label">OBS link (Sources + &gt; Browser)</div>
               <div class="invite"><span>http://127.0.0.1:8899/overlay</span><button class="pill" id="btnCopyOverlay">Copy</button></div>
+              <div class="set-label">TikTok LIVE Studio link (Add Source &gt; Link)</div>
+              <div class="invite"><span>http://localtest.me:8899/overlay</span><button class="pill" id="btnCopyOverlayTT">Copy</button></div>
               <div class="steps">
-                <div><b>OBS:</b> Sources + &gt; Browser &gt; paste the link. Size: <span id="ovSizeHint"></span></div>
-                <div><b>TikTok LIVE Studio:</b> it only takes https links, so use this one instead (Add Source &gt; Link):</div>
-                <div class="invite"><span>https://the1mdmzr.github.io/mds-music/overlay/</span><button class="pill" id="btnCopyOverlayTT">Copy</button></div>
-                <div>Changes below show up on your stream right away, no need to paste the link again.</div>
+                <div>For sharp text, set the source's resolution to <b id="ovSizeHint"></b> (in TikTok, turn on <b>Custom resolution</b>), then drag it smaller on your scene. The overlay always fills the source, so there's nothing to crop.</div>
+                <div>Changes below show up on your stream right away.</div>
               </div>
               <button class="link-btn" id="btnPreviewOverlay">Preview in browser</button>
             </div>
@@ -296,10 +297,6 @@
               <div><b>Color</b><span>Match each song's cover, or pick your own</span></div>
               <div class="seg small" id="ovColorMode"><button data-v="album">Album</button><button data-v="custom">Custom</button></div>
               <input type="color" id="ovColor" class="color-in" />
-            </div>
-            <div class="set-item set-row" data-k="overlay size scale">
-              <div><b>Size</b></div>
-              <input type="range" id="ovScale" min="60" max="150" step="5" /><span class="val" id="ovScaleVal"></span>
             </div>
             <label class="set-item toggle" data-k="overlay cover art"><div><b>Show cover</b></div><input type="checkbox" id="ovArt" /></label>
             <label class="set-item toggle" data-k="overlay spinning record"><div><b>Spinning record cover</b><span>The cover turns into a spinning record while music plays</span></div><input type="checkbox" id="ovSpin" /></label>

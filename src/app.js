@@ -37,8 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
-  "0.5.2": [
-    "TikTok LIVE Studio overlay link (https) in Settings > Stream",
+  "0.5.3": [
+    "Separate overlay links for OBS and TikTok LIVE Studio in Settings > Stream",
+    "Overlay now fills its source exactly, no more cropping, and stays sharp at any size",
+    "Smoother, nicer overlay visualizer",
   ],
   "0.5.1": [
     "Customize the stream overlay in Settings > Stream: Card, Pill or Tall layout, bars or wave visualizer, colors, size, spinning record cover, and show or hide each part",
@@ -776,7 +778,7 @@ function pushOverlayStyle() {
   };
   invoke("overlay_style", { json: JSON.stringify(style) }).catch(() => {});
   const [w, h] = OV_SIZES[settings.ovLayout] || OV_SIZES.card;
-  $("ovSizeHint").textContent = `width ${Math.ceil((w * settings.ovScale) / 100)}, height ${Math.ceil((h * settings.ovScale) / 100)}`;
+  $("ovSizeHint").textContent = `${w * 2} x ${h * 2}`;
 }
 setInterval(async () => {
   if (!settings.overlay) { overlayLive = false; return; }
@@ -1907,7 +1909,7 @@ function syncSettingsUI() {
   seg("miniStyle", settings.miniStyle);
   seg("ovLayout", settings.ovLayout); seg("ovViz", settings.ovViz); seg("ovColorMode", settings.ovColorMode);
   $("ovColor").value = settings.ovColor; $("ovColor").classList.toggle("off", settings.ovColorMode !== "custom");
-  $("ovScale").value = settings.ovScale; $("ovScaleVal").textContent = `${settings.ovScale}%`; fillRange($("ovScale"));
+
   $("overlayBox").hidden = !settings.overlay;
 }
 const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optFullLyrics: "fullLyrics" });
@@ -2004,11 +2006,10 @@ function bindSettings() {
   for (const b of $("audioSource").querySelectorAll("button")) b.addEventListener("click", () => { updateSetting("audioSource", b.dataset.v); setTimeout(showAudioStatus, 2500); });
   for (const [id, key] of [["ovLayout", "ovLayout"], ["ovViz", "ovViz"], ["ovColorMode", "ovColorMode"]]) for (const b of $(id).querySelectorAll("button")) b.addEventListener("click", () => updateSetting(key, b.dataset.v));
   $("ovColor").addEventListener("input", () => updateSetting("ovColor", $("ovColor").value));
-  $("ovScale").addEventListener("input", () => updateSetting("ovScale", +$("ovScale").value));
   pushOverlayStyle();
   for (const b of $("miniStyle").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("miniStyle", b.dataset.v));
   $("btnCopyOverlay").addEventListener("click", () => copyText("http://127.0.0.1:8899/overlay", "Overlay link copied"));
-  $("btnCopyOverlayTT").addEventListener("click", () => copyText("https://the1mdmzr.github.io/mds-music/overlay/", "TikTok overlay link copied"));
+  $("btnCopyOverlayTT").addEventListener("click", () => copyText("http://localtest.me:8899/overlay", "TikTok overlay link copied"));
   $("btnPreviewOverlay").addEventListener("click", () => invoke("open_spotify_link", { url: "http://127.0.0.1:8899/overlay" }).catch((e) => toast(String(e))));
   $("deviceLabel").addEventListener("click", openDevices);
   for (const b of $("fpsMode").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("fps60", b.dataset.v === "60"));
