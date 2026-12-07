@@ -181,6 +181,9 @@
               <button class="theme-opt" data-theme="album"><span class="sw sw-album"></span>Album</button>
             </div>
           </div>
+          <label class="set-item toggle" data-k="beat glow album art pulse"><div><b>Beat glow on album art</b><span>The cover glows and pulses with the music</span></div><input type="checkbox" id="optBeatGlow" /></label>
+          <label class="set-item toggle" data-k="moving background waves"><div><b>Moving background</b><span>Flowing waves behind everything</span></div><input type="checkbox" id="optBgWave" /></label>
+          <details class="more"><summary>More options</summary>
           <div class="set-item set-row" data-k="accent color album">
             <div><b>Accent color</b><span>Follow each song's album art, or pick your own</span></div>
             <div class="seg small" id="accentMode"><button data-v="album">Album</button><button data-v="custom">Custom</button></div>
@@ -190,49 +193,41 @@
             <div><b>Glass blur</b><span>How frosted the panels look</span></div>
             <input type="range" id="optBlur" min="0" max="40" step="1" /><span class="val" id="optBlurVal"></span>
           </div>
-          <label class="set-item toggle" data-k="beat glow album art pulse"><div><b>Beat glow on album art</b><span>The cover glows and pulses with the music</span></div><input type="checkbox" id="optBeatGlow" /></label>
-          <label class="set-item toggle" data-k="moving background waves"><div><b>Moving background</b><span>Flowing waves behind everything</span></div><input type="checkbox" id="optBgWave" /></label>
           <label class="set-item toggle" data-k="cover glow background blur"><div><b>Album art background</b><span>Blur the cover art into the background</span></div><input type="checkbox" id="optGlow" /></label>
           <label class="set-item toggle" data-k="frosted panels gpu"><div><b>Frosted panels</b><span>Turn off to save GPU</span></div><input type="checkbox" id="optFrosted" /></label>
-        </section>
+                  </details>
+</section>
 
         <section class="set-sec" data-sec="visualizer">
           <div class="sec-head"><h3>Visualizer</h3><button class="link-btn sec-reset" data-reset="visualizer">Reset to default</button></div>
           <label class="set-item toggle" data-k="visualizer show"><div><b>Show visualizer</b><span>Next to the album art. Full screen button is in its bottom-right corner</span></div><input type="checkbox" id="optVisualizer" /></label>
-          <div class="set-item set-row" data-k="audio source spotify only pc sound">
-            <div><b>Audio source</b><span id="audioSrcStatus">Spotify only ignores games, Discord and other sounds</span></div>
-            <div class="seg small" id="audioSource"><button data-v="spotify">Spotify only</button><button data-v="all">All PC audio</button></div>
-          </div>
           <div class="set-item" data-k="visualizer style">
             <div class="set-label">Style</div>
-            <div class="viz-grid" id="vizStyles">
+            <div class="viz-grid three" id="vizStyles">
               <button data-style="valley">Valley</button>
               <button data-style="aurora">Aurora</button>
               <button data-style="ribbon">Ribbon</button>
               <button data-style="bars">Bars</button>
-              <button data-style="mirror">Mirror</button>
               <button data-style="circle">Circle</button>
-              <button data-style="line">Wave line</button>
               <button data-style="particles">Particles</button>
-              <button data-style="terrain">Terrain</button>
-              <button data-style="retro">Retro</button>
             </div>
           </div>
           <div class="set-item" data-k="visualizer colors palette">
             <div class="set-label">Colors</div>
-            <div class="pal-grid" id="vizColors">
+            <div class="pal-grid three" id="vizColors">
               <button data-pal="album"><i style="background:conic-gradient(var(--accent),#fff,var(--accent))"></i>Album</button>
               <button data-pal="neon"><i style="background:linear-gradient(90deg,#00f0ff,#ff00e6,#fffa3c)"></i>Neon</button>
               <button data-pal="sunset"><i style="background:linear-gradient(90deg,#ff7a3d,#ff3d77,#ffc14d)"></i>Sunset</button>
               <button data-pal="ice"><i style="background:linear-gradient(90deg,#a0e8ff,#5ab8ff,#ebf8ff)"></i>Ice</button>
-              <button data-pal="toxic"><i style="background:linear-gradient(90deg,#7dff4d,#2bff9e,#d9ff3d)"></i>Toxic</button>
-              <button data-pal="ember"><i style="background:linear-gradient(90deg,#ff5028,#ffa028,#ffe696)"></i>Ember</button>
-              <button data-pal="ocean"><i style="background:linear-gradient(90deg,#0078ff,#00dcc8,#78fff0)"></i>Ocean</button>
-              <button data-pal="mono"><i style="background:linear-gradient(90deg,#fff,#8c8c96)"></i>Mono</button>
               <button data-pal="rainbow"><i style="background:linear-gradient(90deg,#f44,#fd4,#4f8,#4cf,#a4f)"></i>Rainbow</button>
               <button data-pal="custom"><i id="customSw"></i>Custom</button>
             </div>
             <div class="set-row" id="customRow"><div><b>Custom color</b></div><input type="color" id="vizCustom" class="color-in" /></div>
+          </div>
+          <details class="more"><summary>More options</summary>
+          <div class="set-item set-row" data-k="audio source spotify only pc sound">
+            <div><b>Audio source</b><span id="audioSrcStatus">Spotify only ignores games, Discord and other sounds</span></div>
+            <div class="seg small" id="audioSource"><button data-v="spotify">Spotify only</button><button data-v="all">All PC audio</button></div>
           </div>
           <div class="set-item set-row" data-k="sensitivity">
             <div><b>Sensitivity</b><span>How hard it reacts to the music</span></div>
@@ -243,18 +238,21 @@
             <div class="seg small" id="fpsMode"><button data-v="60">60 fps</button><button data-v="30">30 fps</button></div>
           </div>
           <label class="set-item toggle" data-k="pause gaming focus background"><div><b>Pause when in the background</b><span>Stops animations while you're in a game or another app, to save GPU</span></div><input type="checkbox" id="optPauseBg" /></label>
-        </section>
+                  </details>
+</section>
 
         <section class="set-sec" data-sec="playback">
           <div class="sec-head"><h3>Playback</h3><button class="link-btn sec-reset" data-reset="playback">Reset to default</button></div>
           <label class="set-item toggle" data-k="free spotify premium"><div><b>Free Spotify account (no Premium)</b><span>Turns on by itself if Spotify says the account isn't Premium. Play, pause and skip use media keys; songs open in Spotify</span></div><input type="checkbox" id="optFree" /></label>
           <label class="set-item toggle" data-k="hide spotify taskbar alt tab"><div><b>Hide the Spotify app</b><span>Removes Spotify from the taskbar and Alt+Tab while it plays in the background</span></div><input type="checkbox" id="optHideSpotify" /></label>
-          <label class="set-item toggle" data-k="open spotify when needed"><div><b>Open Spotify when needed</b><span>Starts Spotify minimized if nothing is available to play on</span></div><input type="checkbox" id="optOpenSpotify" /></label>
           <label class="set-item toggle" data-k="start with windows startup"><div><b>Start with Windows</b><span>Opens quietly in the tray when your PC starts</span></div><input type="checkbox" id="optAutostart" /></label>
           <label class="set-item toggle" data-k="close to tray"><div><b>Close to system tray</b><span>The close button keeps Sonquell running in the tray. Right-click the tray icon to quit</span></div><input type="checkbox" id="optTray" /></label>
+          <details class="more"><summary>More options</summary>
+          <label class="set-item toggle" data-k="open spotify when needed"><div><b>Open Spotify when needed</b><span>Starts Spotify minimized if nothing is available to play on</span></div><input type="checkbox" id="optOpenSpotify" /></label>
           <label class="set-item toggle" data-k="copied links clipboard"><div><b>Open copied Spotify links</b><span>When you copy a link a friend sent, offer to play it here</span></div><input type="checkbox" id="optClipboard" /></label>
           <label class="set-item toggle" data-k="play inside built in experimental"><div><b>Play inside Sonquell (experimental)</b><span>Spotify's copy protection usually blocks this. Turns itself off if songs skip</span></div><input type="checkbox" id="optBuiltIn" /></label>
-        </section>
+                  </details>
+</section>
 
         <section class="set-sec" data-sec="updates">
           <div class="sec-head"><h3>Updates</h3></div>

@@ -37,6 +37,12 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.4.1": [
+    "Visualizer now hits on the beat: kicks, snares and hi-hats each show up",
+    "Each instrument's range moves on its own instead of everything blurring together",
+    "Simpler settings: extra options are tucked under More options",
+    "Fixed sliders in settings looking half filled",
+  ],
   "0.4.0": [
     "New settings menu with sections, search, and reset buttons",
     "Visualizer can listen to Spotify only, so game and Discord sounds don't move it",
@@ -102,6 +108,8 @@ const settings = Object.assign(
   store.get("settings", {})
 );
 if ((settings.v || 0) < 2) { settings.builtIn = false; settings.v = 2; }
+if (["mirror", "line", "terrain", "retro"].includes(settings.vizStyle)) settings.vizStyle = "bars";
+if (["toxic", "ember", "ocean", "mono"].includes(settings.vizColors)) settings.vizColors = "album";
 const saveSettings = () => store.set("settings", settings);
 // Which settings each section's "Reset to default" puts back.
 const SECTION_DEFAULTS = {
@@ -1727,6 +1735,8 @@ function applyAppearance() {
   invoke("set_visualizer", { on: listening }).catch(() => {});
 }
 
+// Range inputs fill up to their value (the CSS reads --val).
+function fillRange(el) { el.style.setProperty("--val", `${((el.value - el.min) / (el.max - el.min || 1)) * 100}%`); }
 function syncSettingsUI() {
   const toggles = settingsToggles();
   for (const [id, key] of Object.entries(toggles)) $(id).checked = !!settings[key];
@@ -1739,6 +1749,7 @@ function syncSettingsUI() {
   $("vizCustom").value = settings.vizCustom;
   $("optBlur").value = settings.blur; $("optBlurVal").textContent = `${settings.blur}px`;
   $("optGain").value = settings.gain; $("optGainVal").textContent = `${settings.gain}%`;
+  fillRange($("optBlur")); fillRange($("optGain"));
   $("clientId").value = settings.clientId;
 }
 const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg" });
@@ -1770,6 +1781,7 @@ function filterSettings() {
   const q = $("setSearch").value.trim().toLowerCase();
   const modal = document.querySelector(".settings-modal");
   modal.classList.toggle("searching", !!q);
+  for (const d of modal.querySelectorAll("details.more")) { if (q) { d.dataset.was ??= d.open ? "1" : ""; d.open = true; } else if (d.dataset.was !== undefined) { d.open = !!d.dataset.was; delete d.dataset.was; } }
   let any = false;
   for (const sec of document.querySelectorAll(".set-sec")) {
     let hit = false;

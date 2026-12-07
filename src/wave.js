@@ -23,6 +23,9 @@ const Viz = (() => {
     ocean: [[0, 120, 255], [0, 220, 200], [120, 255, 240]],
   };
   const glowEl = document.getElementById("coverGlow");
+  // drum hits from the audio thread: jump to 1 on a hit, then fade
+  const hit = { kick: 0, snare: 0, hat: 0 };
+  const punch = () => Math.max(lv.bass * 0.6, hit.kick);
 
   const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
   const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
@@ -59,7 +62,7 @@ const Viz = (() => {
     const g = bg.ctx, W = bg.w, H = bg.h;
     g.clearRect(0, 0, W, H);
     g.globalCompositeOperation = L.blend;
-    const energy = 0.55 + lv.bass * 1.2 + lv.level * 0.5;
+    const energy = 0.55 + punch() * 1.1 + lv.level * 0.5;
     for (const r of ribbons) {
       const top = [], bot = [];
       for (let x = -20; x <= W + 20; x += 12) {
@@ -134,10 +137,11 @@ const Viz = (() => {
     buildSpectrum();
 
     const LINES = 30;
-    const centerAt = (pos) => H * 0.5 + Math.sin(pos * 3.6 + t * 0.6) * H * 0.07 * (1 + lv.bass * 1.2);
+    const pb = punch();
+    const centerAt = (pos) => H * 0.5 + Math.sin(pos * 3.6 + t * 0.6) * H * 0.07 * (1 + pb * 1.2);
     const widthAt = (k, pos) => {
       const env = Math.pow(Math.sin(Math.PI * (0.04 + pos * 0.92)), 0.7);
-      return (H * 0.045 + spec[k] * H * 0.34 + lv.bass * H * 0.05) * env * (0.75 + 0.25 * Math.sin(pos * 5 - t * 0.9));
+      return (H * 0.045 + spec[k] * H * 0.34 + pb * H * 0.09) * env * (0.75 + 0.25 * Math.sin(pos * 5 - t * 0.9));
     };
 
     // soft glow along the ribbon
@@ -217,7 +221,7 @@ const Viz = (() => {
   }
   function drawGL() {
     GLViz.render({
-      bands, bass: lv.bass, level: lv.level, time: t, mode: style,
+      bands, bass: Math.min(1, punch()), level: Math.min(1, lv.level + hit.snare * 0.4), time: t, mode: style,
       colA: mix(colorAt(0.45), WHITE, 0.15),
       colB: colorAt(1),
       colC: colorAt(0).map((v) => v * 0.6),
@@ -239,7 +243,10 @@ const Viz = (() => {
     if (style === "bars" || style === "retro" || style === "mirror") {
       const bw = W / N;
       for (let i = 0; i < N; i++) {
-        const v = bandAt(i / N), c = colorAt(i / N);
+        const f = i / N;
+        // kick pushes the low end, snare the middle, hi-hats the top
+        const v = Math.min(1, bandAt(f) + hit.kick * 0.3 * Math.max(0, 1 - f * 4) + hit.snare * 0.18 * Math.exp(-Math.pow((f - 0.5) * 5, 2)) + hit.hat * 0.15 * Math.max(0, f * 3 - 2));
+        const c = mix(colorAt(f), WHITE, hit.snare * 0.35);
         const h = Math.max(2 * d, v * H * (style === "mirror" ? 0.46 : 0.86));
         if (style === "retro") {
           const seg = 6 * d, gap = 3 * d;
@@ -258,7 +265,7 @@ const Viz = (() => {
         }
       }
     } else if (style === "circle") {
-      const R = Math.min(W, H) * (0.2 + lv.bass * 0.04), cx = W / 2, cy = H / 2, M = 64;
+      const R = Math.min(W, H) * (0.19 + hit.kick * 0.05), cx = W / 2, cy = H / 2, M = 64;
       g.lineCap = "round";
       g.lineWidth = Math.max(2 * d, (Math.PI * 2 * R / M) * 0.55);
       for (let i = 0; i < M; i++) {
@@ -269,8 +276,8 @@ const Viz = (() => {
         g.lineTo(cx + Math.cos(a) * (R + 4 * d + v * Math.min(W, H) * 0.26), cy + Math.sin(a) * (R + 4 * d + v * Math.min(W, H) * 0.26));
         g.stroke();
       }
-      g.strokeStyle = rgba(colorAt(0.5), 0.35 + lv.level * 0.5);
-      g.lineWidth = 2 * d;
+      g.strokeStyle = rgba(mix(colorAt(0.5), WHITE, hit.snare * 0.6), 0.3 + hit.snare * 0.7);
+      g.lineWidth = (2 + hit.snare * 4) * d;
       g.beginPath(); g.arc(cx, cy, R - 6 * d, 0, Math.PI * 2); g.stroke();
     } else if (style === "line") {
       for (let k = 0; k < 3; k++) {
@@ -286,10 +293,11 @@ const Viz = (() => {
       }
     } else if (style === "particles") {
       const cx = W / 2, cy = H / 2;
-      if (lv.bass > 0.55 && t - lastBeat > 0.18) {
+      const burst = hit.kick > 0.97 ? 30 : hit.snare > 0.97 ? 12 : 0;
+      if (burst && t - lastBeat > 0.08) {
         lastBeat = t;
-        for (let i = 0; i < 26 && parts.length < 400; i++) {
-          const a = Math.random() * Math.PI * 2, sp = (1 + Math.random() * 3) * d * (0.6 + lv.bass);
+        for (let i = 0; i < burst && parts.length < 400; i++) {
+          const a = Math.random() * Math.PI * 2, sp = (1 + Math.random() * 3) * d * (burst > 20 ? 1.4 : 0.8);
           parts.push({ x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, l: 1, c: colorAt(Math.random()), s: (1 + Math.random() * 2.5) * d });
         }
       }
@@ -300,7 +308,8 @@ const Viz = (() => {
         g.fillStyle = rgba(p.c, p.l);
         g.fillRect(p.x, p.y, p.s, p.s);
       }
-      const r = Math.min(W, H) * (0.06 + lv.bass * 0.08);
+      if (hit.hat > 0.97) for (let i = 0; i < 4 && parts.length < 400; i++) parts.push({ x: Math.random() * W, y: Math.random() * H, vx: 0, vy: -0.3 * d, l: 0.8, c: WHITE, s: 1.5 * d });
+      const r = Math.min(W, H) * (0.05 + hit.kick * 0.09 + lv.bass * 0.02);
       const gr = g.createRadialGradient(cx, cy, 0, cx, cy, r * 2.2);
       gr.addColorStop(0, rgba(colorAt(0.5), 0.8)); gr.addColorStop(1, rgba(colorAt(0.5), 0));
       g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, r * 2.2, 0, Math.PI * 2); g.fill();
@@ -332,17 +341,19 @@ const Viz = (() => {
     last = now;
     t += Math.min(dt, 50) / 1000;
 
-    for (const k in lv) lv[k] += (target[k] - lv[k]) * (target[k] > lv[k] ? 0.3 : 0.07);
-    for (let i = 0; i < BANDS; i++) bands[i] += (bandTarget[i] - bands[i]) * (bandTarget[i] > bands[i] ? 0.35 : 0.08);
+    for (const k in lv) lv[k] += (target[k] - lv[k]) * (target[k] > lv[k] ? 0.5 : 0.12);
+    for (let i = 0; i < BANDS; i++) bands[i] += (bandTarget[i] - bands[i]) * (bandTarget[i] > bands[i] ? 0.65 : 0.16);
+    const fall = Math.min(dt, 50) / 16.7;
+    hit.kick *= Math.pow(0.84, fall); hit.snare *= Math.pow(0.8, fall); hit.hat *= Math.pow(0.7, fall);
     accentShown = mix(accentShown, accent, 0.03); // smooth colour change between songs
 
     const L = look();
     if (bg.on) drawBg(L);
     if (card.on) useGL() ? drawGL() : style === "ribbon" ? drawCard(L) : draw2D(L);
     if (glowEl) {
-      const k = beatGlow ? Math.min(1, lv.bass * 1.1 + lv.level * 0.3) : 0;
-      glowEl.style.opacity = (beatGlow ? 0.25 + k * 0.75 : 0).toFixed(3);
-      glowEl.style.transform = `scale(${(1 + k * 0.08).toFixed(3)})`;
+      const k = beatGlow ? Math.min(1, hit.kick * 0.85 + lv.bass * 0.35) : 0;
+      glowEl.style.opacity = (beatGlow ? 0.15 + k * 0.85 : 0).toFixed(3);
+      glowEl.style.transform = `scale(${(1 + k * 0.1).toFixed(3)})`;
     }
   }
 
@@ -358,6 +369,9 @@ const Viz = (() => {
       const k = (v) => Math.min(1, v * gain);
       target.bass = k(p.bass); target.mid = k(p.mid); target.high = k(p.high); target.level = k(p.level);
       if (p.bands) for (let i = 0; i < BANDS && i < p.bands.length; i++) bandTarget[i] = k(p.bands[i]);
+      if (p.kick) hit.kick = 1;
+      if (p.snare) hit.snare = 1;
+      if (p.hat) hit.hat = 1;
     },
     setPalette(name, c) { palette = name; if (c) custom = c; },
     setGain(v) { gain = v; },

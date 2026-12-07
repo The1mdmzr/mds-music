@@ -42,6 +42,36 @@ struct Spectrum {
     mid: f32,
     high: f32,
     level: f32,
+    /// 1.0 on the frame a hit is detected, else 0.0
+    kick: f32,
+    snare: f32,
+    hat: f32,
+}
+
+/// Spots sudden jumps in energy (drum hits) by comparing each frame to its recent average.
+struct Onset {
+    mean: f32,
+    var: f32,
+    last: Instant,
+    gap: Duration,
+}
+impl Onset {
+    fn new(gap_ms: u64) -> Self {
+        Onset { mean: 0.0, var: 0.0, last: Instant::now(), gap: Duration::from_millis(gap_ms) }
+    }
+    fn hit(&mut self, flux: f32) -> f32 {
+        let threshold = self.mean + 1.6 * self.var.sqrt() + 0.004;
+        let hit = flux > threshold && self.last.elapsed() > self.gap;
+        let d = flux - self.mean;
+        self.mean += d * 0.06;
+        self.var = (self.var + d * d * 0.06) * 0.97;
+        if hit {
+            self.last = Instant::now();
+            1.0
+        } else {
+            0.0
+        }
+    }
 }
 
 pub fn start(app: AppHandle) {
@@ -289,6 +319,12 @@ fn analyze_loop(app: AppHandle, ring: Arc<Mutex<Ring>>) {
     let mut samples = vec![0.0f32; N];
     let mut spectrum = vec![Complex::new(0.0f32, 0.0); N];
     let mut was_silent = false;
+    // Each band tracks its own loudest and quietest recent level, so quiet instruments
+    // still move and loud ones don't just sit at the top.
+    let mut band_hi = vec![0.5f32; BANDS];
+    let mut band_lo = vec![0.0f32; BANDS];
+    let mut prev_mag = vec![0.0f32; N / 2];
+    let (mut kick_on, mut snare_on, mut hat_on) = (Onset::new(140), Onset::new(110), Onset::new(70));
 
     loop {
         let frame_start = Instant::now();
@@ -310,7 +346,7 @@ fn analyze_loop(app: AppHandle, ring: Arc<Mutex<Ring>>) {
             if !was_silent {
                 let _ = app.emit(
                     "spectrum",
-                    Spectrum { bands: vec![0.0; BANDS], bass: 0.0, mid: 0.0, high: 0.0, level: 0.0 },
+                    Spectrum { bands: vec![0.0; BANDS], bass: 0.0, mid: 0.0, high: 0.0, level: 0.0, kick: 0.0, snare: 0.0, hat: 0.0 },
                 );
                 was_silent = true;
             }
@@ -325,8 +361,22 @@ fn analyze_loop(app: AppHandle, ring: Arc<Mutex<Ring>>) {
         }
         fft.process(&mut spectrum);
 
-        // Log-spaced bands from 30 Hz to 16 kHz, mapped to 0..1.
+        // Spectral flux per drum range: how much new energy appeared since last frame.
         let bin_hz = rate / N as f32;
+        let bin = |hz: f32| ((hz / bin_hz) as usize).clamp(1, N / 2 - 1);
+        let (k0, k1, s0, s1, h0, h1) = (bin(40.0), bin(140.0), bin(1_500.0), bin(5_000.0), bin(7_000.0), bin(15_000.0));
+        let (mut fk, mut fs, mut fh) = (0.0f32, 0.0f32, 0.0f32);
+        for i in 1..N / 2 {
+            let m = spectrum[i].norm() / (N as f32 / 4.0);
+            let rise = (m - prev_mag[i]).max(0.0);
+            prev_mag[i] = m;
+            if i >= k0 && i < k1 { fk += rise; } else if i >= s0 && i < s1 { fs += rise; } else if i >= h0 && i < h1 { fh += rise; }
+        }
+        let kick = kick_on.hit(fk);
+        let snare = snare_on.hit(fs / ((s1 - s0) as f32).sqrt());
+        let hat = hat_on.hit(fh / ((h1 - h0) as f32).sqrt());
+
+        // Log-spaced bands from 30 Hz to 16 kHz, mapped to 0..1.
         let (lo, hi) = (30.0f32, 16_000.0f32.min(rate / 2.0));
         let mut bands = vec![0.0f32; BANDS];
         let (mut bass, mut mid, mut high) = ((0.0, 0), (0.0, 0), (0.0, 0));
@@ -337,7 +387,14 @@ fn analyze_loop(app: AppHandle, ring: Arc<Mutex<Ring>>) {
             let i1 = ((f1 / bin_hz) as usize).max(i0 + 1).min(N / 2);
             let peak = spectrum[i0..i1].iter().map(|c| c.norm()).fold(0.0f32, f32::max);
             let db = 20.0 * (peak / (N as f32 / 4.0) + 1e-9).log10();
-            let v = ((db + 70.0) / 60.0).clamp(0.0, 1.0);
+            let raw = ((db + 70.0) / 60.0).clamp(0.0, 1.0);
+            // follow the band's own range: jump up fast, fall back slowly
+            band_hi[b] = if raw > band_hi[b] { raw } else { (band_hi[b] * 0.997).max(0.2) };
+            band_lo[b] = if raw < band_lo[b] { raw } else { band_lo[b] + (raw - band_lo[b]) * 0.002 };
+            let span = (band_hi[b] - band_lo[b]).max(0.12);
+            let norm = ((raw - band_lo[b]) / span).clamp(0.0, 1.0);
+            // keep some of the absolute level so silence still looks quiet
+            let v = (norm * 0.7 + raw * 0.3).powf(1.4);
             *band = v;
             let centre = (f0 + f1) / 2.0;
             let bucket = if centre < 150.0 { &mut bass } else if centre < 2_000.0 { &mut mid } else { &mut high };
@@ -348,7 +405,7 @@ fn analyze_loop(app: AppHandle, ring: Arc<Mutex<Ring>>) {
 
         let _ = app.emit(
             "spectrum",
-            Spectrum { bands, bass: avg(bass), mid: avg(mid), high: avg(high), level: (level * 3.0).min(1.0) },
+            Spectrum { bands, bass: avg(bass), mid: avg(mid), high: avg(high), level: (level * 3.0).min(1.0), kick, snare, hat },
         );
 
         let spent = frame_start.elapsed();
