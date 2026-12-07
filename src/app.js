@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.4": [
+    "Fixed the stream overlay visualizer being choppy, especially in TikTok LIVE Studio. It now updates about 30 times a second",
+  ],
   "0.5.3": [
     "Separate overlay links for OBS and TikTok LIVE Studio in Settings > Stream",
     "Overlay now fills its source exactly, no more cropping, and stays sharp at any size",

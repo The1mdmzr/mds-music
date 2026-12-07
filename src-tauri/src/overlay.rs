@@ -1,5 +1,5 @@
 //! Tiny local web server for the stream overlay (OBS browser source / TikTok LIVE Studio link).
-//! Only listens on 127.0.0.1, so nothing outside this PC can reach it.
+//! Only listens on this PC (127.0.0.1 and ::1), so nothing outside it can reach it.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -34,12 +34,20 @@ pub fn set_style(json: String) {
 }
 
 pub fn start() {
-    std::thread::spawn(|| loop {
+    // IPv4 and IPv6: names like localtest.me try ::1 first, and a missing IPv6 listener
+    // makes every request wait for the fallback (that's what made the overlay choppy).
+    for addr in ["127.0.0.1", "::1"] {
+        std::thread::spawn(move || serve(addr));
+    }
+}
+
+fn serve(addr: &'static str) {
+    loop {
         if !ON.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(500));
             continue;
         }
-        let listener = match TcpListener::bind(("127.0.0.1", PORT)) {
+        let listener = match TcpListener::bind((addr, PORT)) {
             Ok(l) => l,
             Err(_) => {
                 std::thread::sleep(Duration::from_secs(3));
@@ -50,54 +58,68 @@ pub fn start() {
         while ON.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(stream)));
+                    // each viewer (OBS, TikTok, a browser preview) gets its own thread
+                    std::thread::spawn(move || {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(stream)));
+                    });
                 }
                 Err(_) => std::thread::sleep(Duration::from_millis(15)),
             }
         }
-    });
+    }
+}
+
+fn state_json() -> String {
+    LAST_POLL.store(now_ms(), Ordering::Relaxed);
+    let bands = BANDS.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let (track, at) = TRACK.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let track = if track.is_empty() { "null".to_string() } else { track };
+    let style = STYLE.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let style = if style.is_empty() { "null".to_string() } else { style };
+    let bands: Vec<String> = bands.iter().map(|b| format!("{:.3}", b)).collect();
+    format!(
+        "{{\"track\":{},\"style\":{},\"age\":{},\"bands\":[{}]}}",
+        track,
+        style,
+        now_ms().saturating_sub(at),
+        bands.join(",")
+    )
 }
 
 fn handle(mut s: TcpStream) {
     let _ = s.set_nonblocking(false);
+    let _ = s.set_nodelay(true);
     let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
     let mut buf = [0u8; 2048];
     let n = s.read(&mut buf).unwrap_or(0);
     let req = String::from_utf8_lossy(&buf[..n]);
-    let method = req.split_whitespace().next().unwrap_or("GET");
-    if method == "OPTIONS" {
-        // lets the https version of the overlay (for TikTok LIVE Studio) read from this PC
-        let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        return;
-    }
     let path = req.split_whitespace().nth(1).unwrap_or("/");
     let path = path.split('?').next().unwrap_or("/");
-    let (status, ctype, body) = match path {
-        "/state" => {
-            LAST_POLL.store(now_ms(), Ordering::Relaxed);
-            let bands = BANDS.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            let (track, at) = TRACK.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            let track = if track.is_empty() { "null".to_string() } else { track };
-            let style = STYLE.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            let style = if style.is_empty() { "null".to_string() } else { style };
-            let bands: Vec<String> = bands.iter().map(|b| format!("{:.3}", b)).collect();
-            (
-                "200 OK",
-                "application/json",
-                format!(
-                    "{{\"track\":{},\"style\":{},\"age\":{},\"bands\":[{}]}}",
-                    track,
-                    style,
-                    now_ms().saturating_sub(at),
-                    bands.join(",")
-                ),
-            )
+
+    if path == "/events" {
+        // one open connection, ~30 updates a second
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: keep-alive\r\n\r\n";
+        if s.write_all(head.as_bytes()).is_err() {
+            return;
         }
+        let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
+        while ON.load(Ordering::Relaxed) {
+            let msg = format!("data: {}\n\n", state_json());
+            if s.write_all(msg.as_bytes()).is_err() || s.flush().is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(33));
+        }
+        return;
+    }
+
+    let (status, ctype, body) = match path {
+        "/state" => ("200 OK", "application/json", state_json()),
         "/" | "/overlay" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
         _ => ("404 Not Found", "text/plain", "Not found".to_string()),
     };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Private-Network: true\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = s.write_all(head.as_bytes());

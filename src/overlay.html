@@ -118,30 +118,46 @@ function fit() {
 addEventListener("resize", fit);
 new ResizeObserver(fit).observe(document.getElementById("card"));
 
+function onState(j) {
+  target = j.bands || [];
+  if (j.style) applyStyle(j.style);
+  const t = j.track;
+  if (t && t.uri) {
+    if (t.uri !== uri) {
+      uri = t.uri;
+      $("art").src = t.art || "";
+      $("title").textContent = t.title || "";
+      $("artist").textContent = t.artist || "";
+    }
+    track = t;
+    setAccent();
+    document.body.classList.toggle("playing", !!t.playing);
+    base = (t.progress || 0) + (t.playing ? j.age : 0);
+    baseAt = performance.now();
+    $("card").classList.add("on");
+  } else {
+    $("card").classList.remove("on");
+  }
+}
+
+// Live stream of updates (smooth). Falls back to asking every 60 ms if that isn't supported.
+function connect() {
+  if (!window.EventSource) return pull();
+  const es = new EventSource("/events");
+  let got = false;
+  es.onmessage = (e) => { got = true; fails = 0; try { onState(JSON.parse(e.data)); } catch {} };
+  es.onerror = () => {
+    es.close();
+    if (!got) return pull();
+    if (++fails > 3) $("card").classList.remove("on");
+    setTimeout(connect, 1000);
+  };
+}
 async function pull() {
   try {
     const r = await fetch(STATE_URL, { cache: "no-store" });
-    const j = await r.json();
+    onState(await r.json());
     fails = 0;
-    target = j.bands || [];
-    if (j.style) applyStyle(j.style);
-    const t = j.track;
-    if (t && t.uri) {
-      if (t.uri !== uri) {
-        uri = t.uri;
-        $("art").src = t.art || "";
-        $("title").textContent = t.title || "";
-        $("artist").textContent = t.artist || "";
-      }
-      track = t;
-      setAccent();
-      document.body.classList.toggle("playing", !!t.playing);
-      base = (t.progress || 0) + (t.playing ? j.age : 0);
-      baseAt = performance.now();
-      $("card").classList.add("on");
-    } else {
-      $("card").classList.remove("on");
-    }
   } catch {
     if (++fails > 20) $("card").classList.remove("on");
   }
@@ -197,7 +213,7 @@ function frame() {
   }
   requestAnimationFrame(frame);
 }
-pull();
+connect();
 frame();
 </script>
 </body>
