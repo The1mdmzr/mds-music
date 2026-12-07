@@ -37,6 +37,12 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.3.2": [
+    "Mini player: drag it anywhere, it remembers where you left it",
+    "Mini player: volume, mute and like buttons",
+    "Mini player stays on top of other always-on-top windows",
+    "New mute button next to the volume",
+  ],
   "0.3.1": [
     "Add more people: a step-by-step guide in Settings to get 5 more spots with your own Spotify app",
     "One button copies the download link and your Client ID to send to friends",
@@ -698,6 +704,8 @@ function renderPlayer() {
 }
 
 function setVolumeUI(v) {
+  $("btnMute").classList.toggle("muted", v === 0);
+  $("btnMute").title = v === 0 ? "Unmute" : "Mute";
   $("volume").value = v;
   $("volume").style.setProperty("--val", v + "%");
   $("volPct").textContent = v + "%";
@@ -1357,23 +1365,30 @@ async function toggleMini() {
       if (await appWindow.isMaximized()) await appWindow.unmaximize();
       mini = { size: await appWindow.innerSize(), pos: await appWindow.outerPosition() };
       document.body.classList.add("mini");
-      await appWindow.setMinSize(new LogicalSize(320, 120));
-      await appWindow.setSize(new LogicalSize(400, 150));
-      await appWindow.setAlwaysOnTop(true);
-      const mon = await window.__TAURI__.window.currentMonitor();
-      if (mon) {
-        const scale = mon.scaleFactor || 1;
-        const w = 400 * scale, h = 150 * scale, margin = 24 * scale;
-        const area = mon.workArea || { position: mon.position, size: mon.size };
-        await appWindow.setPosition(new PhysicalPosition(
-          Math.round(area.position.x + area.size.width - w - margin),
-          Math.round(area.position.y + area.size.height - h - margin)
-        ));
+      await appWindow.setMinSize(new LogicalSize(360, 130));
+      await appWindow.setSize(new LogicalSize(460, 150));
+      await invoke("set_pinned", { on: true });
+      const savedPos = store.get("miniPos", null);
+      if (savedPos) {
+        await appWindow.setPosition(new PhysicalPosition(savedPos.x, savedPos.y));
+      } else {
+        const mon = await window.__TAURI__.window.currentMonitor();
+        if (mon) {
+          const scale = mon.scaleFactor || 1;
+          const w = 460 * scale, h = 150 * scale, margin = 24 * scale;
+          const area = mon.workArea || { position: mon.position, size: mon.size };
+          await appWindow.setPosition(new PhysicalPosition(
+            Math.round(area.position.x + area.size.width - w - margin),
+            Math.round(area.position.y + area.size.height - h - margin)
+          ));
+        }
       }
     } else {
       const saved = mini;
       mini = null;
-      await appWindow.setAlwaysOnTop(false);
+      // remember where the mini player was dragged to
+      try { const p = await appWindow.outerPosition(); store.set("miniPos", { x: p.x, y: p.y }); } catch {}
+      await invoke("set_pinned", { on: false });
       await appWindow.setMinSize(new LogicalSize(780, 500));
       await appWindow.setSize(new PhysicalSize(saved.size.width, saved.size.height));
       await appWindow.setPosition(new PhysicalPosition(saved.pos.x, saved.pos.y));
@@ -1383,6 +1398,26 @@ async function toggleMini() {
     toast("Mini player: " + (e?.message || e));
   }
   requestAnimationFrame(moveTabIndicator);
+}
+
+// drag the mini player from anywhere that isn't a control
+document.addEventListener("mousedown", (e) => {
+  if (!mini || e.button !== 0) return;
+  if (e.target.closest("button, input, .bar, a, .titlebar")) return;
+  e.preventDefault();
+  appWindow.startDragging().catch(() => {});
+});
+
+// mute toggles between 0 and the last volume
+let volBeforeMute = 50;
+async function toggleMute() {
+  if (settings.freeMode) return needsPremium("Volume control from here");
+  const target = player.volume > 0 ? 0 : volBeforeMute || 50;
+  if (player.volume > 0) volBeforeMute = player.volume;
+  player.volume = target;
+  setVolumeUI(target);
+  try { await api("/me/player/volume", { method: "PUT", query: { volume_percent: target } }); }
+  catch (e) { if (isPremiumErr(e)) { enterFreeMode(); needsPremium("Volume control from here"); } else toast(e.message); }
 }
 
 // ---------- library list ----------
@@ -1679,6 +1714,7 @@ function bindUI() {
   $("btnShuffle").addEventListener("click", toggleShuffle);
   $("btnRepeat").addEventListener("click", cycleRepeat);
   $("btnMini").addEventListener("click", toggleMini);
+  $("btnMute").addEventListener("click", toggleMute);
   $("btnJam").addEventListener("click", () => switchTab("party"));
   $("btnJoinJam").addEventListener("click", () => { if (!$("btnJoinJam").onclick) joinJam(); });
   $("btnCloseJam").addEventListener("click", () => { closeJamModal(); finishJam(); });

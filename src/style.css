@@ -547,11 +547,18 @@ body[data-theme="frost"] .party-hero { background: linear-gradient(135deg, color
 .jam-hist span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- mini player ---------- */
-body.mini .library, body.mini .brand, body.mini .volume, body.mini .device, body.mini .lyrics, body.mini .ctrl.side, body.mini .add-wrap, body.mini #btnSettings { display: none !important; }
+body.mini .library, body.mini .brand, body.mini .device, body.mini .lyrics, body.mini .ctrl.side:not(#btnLike), body.mini .add-wrap, body.mini #btnSettings, body.mini #btnJam, body.mini #btnShare, body.mini #btnLyrics { display: none !important; }
 body.mini .titlebar { position: fixed; top: 4px; right: 4px; z-index: 30; height: auto; padding: 0; }
 body.mini .titlebar .win-btn#btnMax { display: none; }
 body.mini .layout { display: block; height: 100%; padding: 0; }
-body.mini .player { position: relative; height: 100%; border-radius: 0; border: 0; overflow: hidden; display: grid; grid-template-columns: auto 1fr; grid-template-rows: 1fr auto auto; column-gap: 14px; align-items: center; justify-items: start; padding: 12px 16px; }
+body.mini .player { position: relative; height: 100%; border-radius: 0; border: 0; overflow: hidden; display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: 1fr auto auto; column-gap: 14px; align-items: center; justify-items: start; padding: 12px 16px; cursor: grab; }
+body.mini .meta { grid-column: 2 / 4; }
+body.mini .progress { grid-column: 2 / 4; }
+body.mini .controls { grid-column: 2; }
+body.mini .volume { grid-column: 3; z-index: 1; margin: 2px 0 0; gap: 4px; justify-self: end; }
+body.mini .volume input[type="range"] { width: 70px; }
+body.mini .volume .vol-pct { display: none; }
+body.mini button, body.mini input, body.mini .bar { cursor: pointer; }
 body.mini .stage { display: contents; }
 body.mini .cover-wrap { grid-row: 1 / 4; width: min(110px, calc(100vh - 24px)); position: relative; z-index: 1; }
 body.mini .cover { border-radius: 10px; }
@@ -607,3 +614,10 @@ body.free .bar:hover .knob { transform: scale(0); }
 .pp-body > span { color: var(--sub); font-size: 12.5px; }
 .pp-body .invite, .pp-body .party-row { width: 100%; margin: 0; }
 .pp-foot { margin-top: 8px; text-align: center; }
+
+/* mute */
+#btnMute { margin-right: 0; }
+#btnMute .vol-x { display: none; }
+#btnMute.muted .vol-x { display: inline; }
+#btnMute.muted .vol-wave { display: none; }
+#btnMute.muted { color: var(--accent); }
