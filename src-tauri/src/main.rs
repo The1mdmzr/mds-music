@@ -197,21 +197,38 @@ async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
     Ok(update.map(|u| UpdateInfo { version: u.version.clone(), current: u.current_version.clone(), notes: u.body.clone() }))
 }
 
-/// Downloads the update, checks its signature, installs it and restarts the app.
+fn update_log(app: &AppHandle, line: &str) {
+    if let Ok(dir) = app.path().app_log_dir() {
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("update.log")) {
+            let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let _ = writeln!(f, "[unix {when}] {line}");
+        }
+    }
+}
+
+/// Downloads the update (its signature is checked), saves the installer, opens it in a normal
+/// visible window and closes the app so the installer can replace it.
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
+    let fail = |app: &AppHandle, msg: String| {
+        update_log(app, &format!("FAILED: {msg}"));
+        msg
+    };
     let update = app
         .updater()
-        .map_err(|e| e.to_string())?
+        .map_err(|e| fail(&app, e.to_string()))?
         .check()
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| fail(&app, e.to_string()))?
         .ok_or("Already up to date")?;
+    update_log(&app, &format!("update {} -> {}", update.current_version, update.version));
+
     let handle = app.clone();
     let mut received: usize = 0;
-    update
-        .download_and_install(
+    let bytes = update
+        .download(
             move |chunk, total| {
                 received += chunk;
                 let _ = handle.emit("update-progress", (received, total));
@@ -219,10 +236,30 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
             || {},
         )
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| fail(&app, format!("download or signature check: {e}")))?;
+    update_log(&app, &format!("downloaded {} bytes, signature OK", bytes.len()));
+
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| fail(&app, e.to_string()))?
+        .join("updates");
+    let _ = std::fs::remove_dir_all(&dir); // old installers
+    std::fs::create_dir_all(&dir).map_err(|e| fail(&app, e.to_string()))?;
+    let installer = dir.join(format!("Mds Music {} setup.exe", update.version));
+    std::fs::write(&installer, &bytes).map_err(|e| fail(&app, format!("saving installer: {e}")))?;
+    update_log(&app, &format!("saved {}", installer.display()));
+
     #[cfg(windows)]
     spotify_window::restore_all();
-    app.restart();
+
+    std::process::Command::new(&installer)
+        .arg("/UPDATE")
+        .spawn()
+        .map_err(|e| fail(&app, format!("couldn't start the installer: {e}")))?;
+    update_log(&app, "installer started, closing app");
+    app.exit(0);
+    Ok(())
 }
 
 /// While true (mini player), the window is pushed back to the top every second, so it stays

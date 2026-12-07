@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.3.4": [
+    "Updates now open a normal installer window, so you can see each step",
+    "If an update fails, a button takes you straight to the download",
+  ],
   "0.3.3": [
     "Fixed: the mini player can be dragged again after the first move",
     "Fixed: Start a Jam now brings Spotify to the front instead of opening it minimized",
@@ -283,14 +287,14 @@ async function installUpdate() {
   b.hidden = false;
   b.disabled = true;
   b.textContent = "Downloading update…";
-  toast(`Updating to v${pendingUpdate.version}. The app restarts when it's done, music keeps playing.`);
+  toast(`Downloading v${pendingUpdate.version}. An installer window opens next: let it finish, then open Md's Music again.`);
   try {
     await invoke("install_update"); // the app closes and restarts from here
   } catch (e) {
     installing = false;
     b.disabled = false;
     b.textContent = "Retry update";
-    toast("Update failed: " + String(e).slice(0, 120));
+    toast("Update failed: " + String(e).slice(0, 120), { label: "Download it", run: () => invoke("open_spotify_link", { url: DOWNLOAD_URL }).catch(() => {}) });
   }
 }
 
