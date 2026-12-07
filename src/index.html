@@ -137,7 +137,10 @@
           <button class="pill" id="btnLogin">Log in</button>
         </div>
       </div>
-      <button class="pill" id="btnDiag" style="margin-top:8px">Check connection</button>
+      <div class="acct-buttons">
+        <button class="pill" id="btnDiag">Check connection</button>
+        <button class="pill" id="btnMorePeople">Add more people…</button>
+      </div>
       <div class="diag" id="diagOut" hidden></div>
       <label class="field">
         <span>Spotify Client ID</span>
@@ -206,6 +209,52 @@
       <div class="jam-actions"><button class="pill" id="btnWnClose">Nice</button></div>
     </div>
   </div>
+  <div class="modal-backdrop" id="peopleModal">
+    <div class="modal panel people-modal">
+      <div class="modal-head">
+        <h2>More people</h2>
+        <button class="icon-btn" id="btnClosePeople" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+      </div>
+      <p class="hint">Spotify lets each app have 5 people. Anyone with Premium can make their own free app in 2 minutes and get 5 more spots for themselves and their friends (free or Premium).</p>
+      <div class="people-status" id="peopleStatus"></div>
+
+      <div class="pp-step">
+        <div class="pp-num">1</div>
+        <div class="pp-body">
+          <b>Create a Spotify app</b>
+          <span>Log in with a Spotify Premium account, then click <b>Create app</b>. Any name and description work.</span>
+          <button class="pill" id="ppOpenDash">Open Spotify dashboard</button>
+        </div>
+      </div>
+      <div class="pp-step">
+        <div class="pp-num">2</div>
+        <div class="pp-body">
+          <b>Fill in the form</b>
+          <span>Redirect URI (paste it and click <b>Add</b>):</span>
+          <div class="invite"><span>http://127.0.0.1:8888/callback</span><button class="pill" id="ppCopyUri">Copy</button></div>
+          <span>Tick <b>Web API</b>, agree to the terms, and click <b>Save</b>.</span>
+        </div>
+      </div>
+      <div class="pp-step">
+        <div class="pp-num">3</div>
+        <div class="pp-body">
+          <b>Paste the Client ID</b>
+          <span>It's on the app's page (or under <b>Settings</b>).</span>
+          <div class="party-row"><input id="ppClientId" placeholder="32 letters and numbers" spellcheck="false" autocomplete="off" /><button class="pill go" id="ppUseId">Use it</button></div>
+        </div>
+      </div>
+      <div class="pp-step">
+        <div class="pp-num">4</div>
+        <div class="pp-body">
+          <b>Add your people</b>
+          <span>In the app, open <b>User Management</b> and add up to 5 people: a name and the email on their Spotify account. Then send them Md's Music and your Client ID.</span>
+          <div class="party-row"><button class="pill" id="ppCopyShare">Copy download link + Client ID</button></div>
+        </div>
+      </div>
+      <div class="pp-foot"><button class="link-btn" id="ppReset">Go back to Md's shared app</button></div>
+    </div>
+  </div>
+
   <div class="ctx-menu" id="ctxMenu"></div>
   <div class="toast" id="toast"></div>
 

@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.3.1": [
+    "Add more people: a step-by-step guide in Settings to get 5 more spots with your own Spotify app",
+    "One button copies the download link and your Client ID to send to friends",
+  ],
   "0.3.0": [
     "Free mode: friends with normal Spotify (no Premium) can use Md's Music",
     "Play, pause, next and previous work on free accounts",
@@ -48,8 +52,10 @@ const CHANGELOG = {
   ],
 };
 
+const SHARED_CLIENT_ID = "e00e1e4f136e47569601afd3c9d04cde"; // Md's own app (5 people)
+const DOWNLOAD_URL = "https://github.com/The1mdmzr/mds-music/releases/latest";
 const settings = Object.assign(
-  { clientId: "e00e1e4f136e47569601afd3c9d04cde", openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true, freeMode: false },
+  { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true, freeMode: false },
   store.get("settings", {})
 );
 if ((settings.v || 0) < 2) { settings.builtIn = false; settings.v = 2; }
@@ -290,6 +296,51 @@ function showWhatsNew(version) {
   list.replaceChildren();
   for (const t of items) { const li = document.createElement("li"); li.textContent = t; list.append(li); }
   $("whatsNew").classList.add("open");
+}
+
+// ---------- more people (each Premium owner can make their own Spotify app) ----------
+function renderPeopleStatus() {
+  const own = settings.clientId && settings.clientId !== SHARED_CLIENT_ID;
+  $("peopleStatus").replaceChildren();
+  const b = document.createElement("b");
+  b.textContent = own ? "Your own Spotify app" : "Md's shared app";
+  $("peopleStatus").append("Using: ", b, own ? ` (${settings.clientId.slice(0, 6)}…)` : " (5 people max)");
+  $("ppReset").hidden = !own;
+}
+
+function openPeople() {
+  renderPeopleStatus();
+  $("ppClientId").value = settings.clientId !== SHARED_CLIENT_ID ? settings.clientId : "";
+  $("peopleModal").classList.add("open");
+}
+
+async function switchClientId(id) {
+  settings.clientId = id;
+  saveSettings();
+  $("clientId").value = id;
+  logout();
+  renderPeopleStatus();
+  toast("Switched app. Log in to finish");
+  await login();
+}
+
+function bindPeople() {
+  $("btnMorePeople").addEventListener("click", openPeople);
+  $("btnClosePeople").addEventListener("click", () => $("peopleModal").classList.remove("open"));
+  $("peopleModal").addEventListener("click", (e) => { if (e.target.id === "peopleModal") $("peopleModal").classList.remove("open"); });
+  $("ppOpenDash").addEventListener("click", () => invoke("open_spotify_link", { url: "https://developer.spotify.com/dashboard" }).catch((e) => toast(String(e))));
+  $("ppCopyUri").addEventListener("click", () => copyText(REDIRECT, "Redirect URI copied"));
+  $("ppUseId").addEventListener("click", () => {
+    const id = $("ppClientId").value.trim();
+    if (!/^[0-9a-f]{32}$/i.test(id)) { toast("A Client ID is 32 letters and numbers. Copy it from the app's page"); return; }
+    if (id === settings.clientId) { toast("Already using that Client ID"); return; }
+    switchClientId(id);
+  });
+  $("ppCopyShare").addEventListener("click", () => copyText(
+    `Md's Music: ${DOWNLOAD_URL}\nDownload the -setup.exe, install it, open Settings > Add more people…, paste this Client ID in step 3 and log in:\n${settings.clientId}`,
+    "Copied, paste it to your friends"
+  ));
+  $("ppReset").addEventListener("click", () => switchClientId(SHARED_CLIENT_ID));
 }
 
 // ---------- devices ----------
@@ -1681,6 +1732,7 @@ listen("tray-action", (e) => {
 addEventListener("resize", moveTabIndicator);
 bindUI();
 bindSettings();
+bindPeople();
 applyAppearance();
 renderAccount();
 renderPlayer();

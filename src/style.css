@@ -594,3 +594,16 @@ body.mini .update-pill { display: none; }
 body.free #btnShuffle, body.free #btnRepeat, body.free .volume input[type="range"], body.free #volPct { opacity: 0.35; }
 body.free .bar { cursor: default; }
 body.free .bar:hover .knob { transform: scale(0); }
+
+/* ---------- more people ---------- */
+.acct-buttons { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.people-modal { width: min(500px, 94vw); }
+.people-status { margin: 12px 0 4px; padding: 8px 12px; border-radius: 10px; background: var(--field); font-size: 12.5px; color: var(--sub); }
+.people-status b { color: var(--text); }
+.pp-step { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.pp-step:last-of-type { border-bottom: 0; }
+.pp-num { width: 26px; height: 26px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--accent); color: #fff; font-weight: 700; font-size: 13px; }
+.pp-body { flex: 1; min-width: 0; display: grid; gap: 7px; justify-items: start; }
+.pp-body > span { color: var(--sub); font-size: 12.5px; }
+.pp-body .invite, .pp-body .party-row { width: 100%; margin: 0; }
+.pp-foot { margin-top: 8px; text-align: center; }
