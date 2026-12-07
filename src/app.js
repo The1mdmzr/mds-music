@@ -1,0 +1,1608 @@
+// Md's Music: a custom Spotify client using the official Spotify Web API and Web Playback SDK.
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const appWindow = window.__TAURI__.window.getCurrentWindow();
+
+const REDIRECT = "http://127.0.0.1:8888/callback";
+const SCOPES = [
+  "user-read-playback-state",
+  "user-modify-playback-state",
+  "user-read-currently-playing",
+  "playlist-read-private",
+  "playlist-read-collaborative",
+  "user-library-read",
+  "user-library-modify",
+  "playlist-modify-public",
+  "playlist-modify-private",
+  "user-read-private",
+  "user-read-email",
+  "user-read-recently-played",
+  "streaming",
+].join(" ");
+
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- storage ----------
+const store = {
+  get(key, fallback) {
+    try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; }
+  },
+  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} },
+  del(key) { try { localStorage.removeItem(key); } catch {} },
+};
+
+const settings = Object.assign(
+  { clientId: "e00e1e4f136e47569601afd3c9d04cde", openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true },
+  store.get("settings", {})
+);
+if ((settings.v || 0) < 2) { settings.builtIn = false; settings.v = 2; }
+const saveSettings = () => store.set("settings", settings);
+saveSettings();
+let auth = store.get("auth", null); // { access, refresh, expires }
+
+// ---------- toast ----------
+let toastTimer;
+function toast(msg, action) {
+  const el = $("toast");
+  el.replaceChildren(document.createTextNode(msg));
+  if (action) {
+    const b = document.createElement("button");
+    b.className = "toast-btn";
+    b.textContent = action.label;
+    b.addEventListener("click", () => { el.classList.remove("show"); action.run(); });
+    el.append(b);
+  }
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), action ? 8000 : 3500);
+}
+
+// ---------- auth (PKCE) ----------
+const b64url = (bytes) =>
+  btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+async function login() {
+  if (!settings.clientId) { toast("Paste your Client ID first"); $("clientId").focus(); return; }
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(64)));
+  const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+  const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  const url = "https://accounts.spotify.com/authorize?" + new URLSearchParams({
+    client_id: settings.clientId,
+    response_type: "code",
+    redirect_uri: REDIRECT,
+    code_challenge_method: "S256",
+    code_challenge: challenge,
+    scope: SCOPES,
+    state,
+  });
+
+  $("btnLogin").textContent = "Waiting…";
+  try {
+    const q = new URLSearchParams(await invoke("spotify_login", { authUrl: url }));
+    if (q.get("error")) throw new Error("Spotify said: " + q.get("error"));
+    if (q.get("state") !== state) throw new Error("Login check failed, try again");
+    await tokenRequest({
+      grant_type: "authorization_code",
+      code: q.get("code"),
+      redirect_uri: REDIRECT,
+      client_id: settings.clientId,
+      code_verifier: verifier,
+    });
+    toast("Logged in");
+    await onLoggedIn();
+  } catch (e) {
+    toast(String(e.message || e));
+  } finally {
+    renderAccount();
+  }
+}
+
+async function tokenRequest(params) {
+  const r = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(params),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = new Error(j.error_description || j.error || "Token request failed");
+    err.code = j.error;
+    throw err;
+  }
+  auth = {
+    access: j.access_token,
+    refresh: j.refresh_token || auth?.refresh,
+    scope: j.scope || auth?.scope || "",
+    expires: Date.now() + (j.expires_in - 60) * 1000,
+  };
+  store.set("auth", auth);
+}
+
+let refreshing = null;
+async function accessToken() {
+  if (!auth) throw new Error("Not logged in");
+  if (Date.now() > auth.expires) {
+    refreshing ??= tokenRequest({ grant_type: "refresh_token", refresh_token: auth.refresh, client_id: settings.clientId })
+      // only sign out when Spotify says the login is no longer valid, not on a network blip
+      .catch((e) => { if (e.code === "invalid_grant" || e.code === "invalid_client") logout(); throw e; })
+      .finally(() => (refreshing = null));
+    await refreshing;
+  }
+  return auth.access;
+}
+
+function logout() {
+  auth = null;
+  me = null;
+  store.del("auth");
+  renderAccount();
+}
+
+// ---------- API ----------
+// Spotify limits how many requests an app makes. On a 429 every call pauses for as long as Spotify asks.
+let rateLimitedUntil = 0, rateToastShown = 0;
+function rateLimitError() {
+  const secs = Math.ceil((rateLimitedUntil - Date.now()) / 1000);
+  const err = new Error(`Spotify rate limit hit, try again in ${secs > 90 ? Math.ceil(secs / 60) + " min" : secs + "s"}`);
+  err.status = 429;
+  return err;
+}
+async function api(path, { method = "GET", query, body } = {}, retried = false) {
+  if (Date.now() < rateLimitedUntil) throw rateLimitError();
+  const url = new URL("https://api.spotify.com/v1" + path);
+  if (query) for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) url.searchParams.set(k, v);
+  const headers = { Authorization: "Bearer " + (await accessToken()) };
+  if (body) headers["Content-Type"] = "application/json";
+  const r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+
+  if (r.status === 401 && !retried && auth) { auth.expires = 0; return api(path, { method, query, body }, true); }
+  if (r.status === 429) {
+    const wait = Math.max(5, Number(r.headers.get("Retry-After")) || 30);
+    rateLimitedUntil = Date.now() + wait * 1000;
+    const err = rateLimitError();
+    if (Date.now() - rateToastShown > 20000) { rateToastShown = Date.now(); toast(err.message); }
+    throw err;
+  }
+  if (r.status === 204 || r.status === 202) return null;
+  const text = await r.text();
+  let j = null;
+  try { j = text ? JSON.parse(text) : null; } catch {}
+  if (!r.ok) {
+    // Spotify sometimes answers 403 with plain text (e.g. "the user may not be registered"), so keep it
+    const plain = !j && text && text.length < 300 ? text.trim() : "";
+    const err = new Error(j?.error?.message || plain || `Spotify error ${r.status}`);
+    err.path = path;
+    err.status = r.status;
+    err.reason = j?.error?.reason;
+    throw err;
+  }
+  return j;
+}
+
+// ---------- connection check (shows exactly what Spotify allows for this account) ----------
+async function runDiagnostics() {
+  const box = $("diagOut");
+  box.hidden = false;
+  box.replaceChildren();
+  const lines = [];
+  const add = (ok, label, detail) => {
+    const row = document.createElement("div");
+    row.className = "diag-row " + (ok === true ? "ok" : ok === false ? "bad" : "info");
+    const mark = document.createElement("b"); mark.textContent = ok === true ? "\u2713" : ok === false ? "\u2717" : "\u2022";
+    const t = document.createElement("span"); t.textContent = label + (detail ? `: ${detail}` : "");
+    row.append(mark, t);
+    box.append(row);
+    lines.push(`${ok === true ? "OK " : ok === false ? "ERR" : "   "} ${label}${detail ? ": " + detail : ""}`);
+  };
+  if (!auth) { add(false, "Not logged in"); return; }
+  add(null, "Client ID", settings.clientId.slice(0, 6) + "…");
+  add(null, "Permissions granted", auth.scope ? auth.scope.split(" ").length + " (" + (auth.scope.includes("streaming") ? "incl. streaming" : "no streaming") + ")" : "unknown, log in again");
+  const tests = [
+    ["Account", "/me", (j) => `${j.display_name || "?"} · ${j.product || "product hidden"} · ${j.country || "?"}`],
+    ["Devices", "/me/player/devices", (j) => (j.devices || []).map((d) => `${d.name} (${d.type})`).join(", ") || "none open (open Spotify)"],
+    ["Playback state", "/me/player", (j) => (j ? (j.item?.name || "nothing playing") + " on " + (j.device?.name || "?") : "nothing playing")],
+    ["Search", "/search?q=drake&type=track&limit=1", (j) => (j.tracks?.items?.length ? "works" : "no results")],
+    ["Playlists", "/me/playlists?limit=1", (j) => `${j.total ?? 0} playlists`],
+    ["Liked songs", "/me/tracks?limit=1", (j) => `${j.total ?? 0} liked`],
+    ["Recently played", "/me/player/recently-played?limit=1", () => "works"],
+  ];
+  for (const [label, path, describe] of tests) {
+    const [p, qs] = path.split("?");
+    const query = qs ? Object.fromEntries(new URLSearchParams(qs)) : undefined;
+    try { add(true, label, describe(await api(p, { query }))); }
+    catch (e) { add(false, label, `${e.status || ""} ${e.message}${e.reason ? " [" + e.reason + "]" : ""}`.trim()); }
+  }
+  const copy = document.createElement("button");
+  copy.className = "pill";
+  copy.textContent = "Copy report";
+  copy.style.marginTop = "8px";
+  copy.addEventListener("click", () => copyText(lines.join("\n"), "Report copied, paste it to Claude"));
+  box.append(copy);
+}
+
+// ---------- updates ----------
+let pendingUpdate = null, installing = false;
+
+async function checkForUpdate({ manual = false } = {}) {
+  if (installing) return;
+  if (manual) $("updateStatus").textContent = "checking…";
+  try {
+    pendingUpdate = await invoke("check_update");
+  } catch (e) {
+    if (manual) $("updateStatus").textContent = "couldn't check (" + String(e).slice(0, 60) + ")";
+    return;
+  }
+  if (!pendingUpdate) {
+    $("btnUpdate").hidden = true;
+    if (manual) $("updateStatus").textContent = "up to date";
+    return;
+  }
+  $("updateStatus").textContent = `v${pendingUpdate.version} available`;
+  $("btnUpdate").textContent = `Update to v${pendingUpdate.version}`;
+  $("btnUpdate").hidden = false;
+  if (settings.autoUpdate && !manual) installUpdate();
+}
+
+async function installUpdate() {
+  if (installing || !pendingUpdate) return;
+  installing = true;
+  const b = $("btnUpdate");
+  b.hidden = false;
+  b.disabled = true;
+  b.textContent = "Downloading update…";
+  toast(`Updating to v${pendingUpdate.version}. The app restarts when it's done, music keeps playing.`);
+  try {
+    await invoke("install_update"); // the app closes and restarts from here
+  } catch (e) {
+    installing = false;
+    b.disabled = false;
+    b.textContent = "Retry update";
+    toast("Update failed: " + String(e).slice(0, 120));
+  }
+}
+
+listen("update-progress", (e) => {
+  const [got, total] = e.payload || [];
+  if (total) $("btnUpdate").textContent = `Downloading ${Math.min(100, Math.round((got / total) * 100))}%`;
+});
+
+// ---------- devices ----------
+async function pickDevice() {
+  const j = await api("/me/player/devices");
+  const list = (j?.devices || []).filter((d) => !d.is_restricted);
+  const d = list.find((x) => x.is_active) || list.find((x) => x.type === "Computer") || list[0];
+  return d?.id || null;
+}
+
+async function ensureDevice() {
+  if (settings.builtIn && sdk.deviceId) return sdk.deviceId;
+  if (player.deviceId) return player.deviceId;
+  let id = await pickDevice();
+  if (id) return id;
+  if (settings.openSpotify) {
+    toast("Opening Spotify…");
+    await invoke("open_spotify").catch(() => {});
+    for (let i = 0; i < 10 && !id; i++) { await sleep(2500); id = await pickDevice(); }
+    if (id) return id;
+  }
+  throw new Error("No Spotify device found. Open Spotify on your PC or phone.");
+}
+
+async function play(body, fromUser = true) {
+  if (fromUser) {
+    lastUserAction = Date.now();
+    sdk.autoSkips = [];
+    sdk.wantedUri = body?.uris?.[0] || null;
+  }
+  try {
+    const id = await ensureDevice();
+    await api("/me/player/play", { method: "PUT", query: { device_id: id }, body });
+    setTimeout(poll, 500);
+  } catch (e) {
+    toast(e.reason === "PREMIUM_REQUIRED" ? "Spotify Premium is required" : e.message);
+  }
+}
+
+// ---------- built-in player (Spotify Web Playback SDK) ----------
+// Makes this app its own Spotify Connect device, so the Spotify app doesn't need to run.
+const sdk = { player: null, deviceId: null, loading: false, failed: false, lastUri: null, lastState: null, autoSkips: [] };
+let lastUserAction = 0;
+
+// Turn the built-in player off and continue the same song in the Spotify app.
+async function failOver(why) {
+  if (sdk.failed) return;
+  sdk.failed = true;
+  const st = sdk.lastState;
+  const firstUri = sdk.autoSkips.length ? null : st?.track_window?.current_track?.uri;
+  const wanted = sdk.wantedUri || firstUri;
+  try { sdk.player?.disconnect(); } catch {}
+  sdk.player = null;
+  sdk.deviceId = null;
+  sdk.loading = false;
+  settings.builtIn = false;
+  saveSettings();
+  $("optBuiltIn").checked = false;
+  toast(`In-app playback doesn't work on this PC (${why}). Switched to the Spotify app.`);
+  if (wanted) await play({ uris: [wanted] }, false);
+}
+
+function startBuiltInPlayer() {
+  if (!settings.builtIn || !auth || sdk.player || sdk.loading || sdk.failed) return;
+  if (auth.scope && !auth.scope.includes("streaming")) {
+    toast("Log in again to turn on the built-in player", { label: "Log in", run: () => { logout(); login(); } });
+    return;
+  }
+  sdk.loading = true;
+  window.onSpotifyWebPlaybackSDKReady = () => {
+    const p = new Spotify.Player({
+      name: "Md's Music",
+      getOAuthToken: (cb) => accessToken().then(cb).catch(() => {}),
+      volume: player.volume / 100,
+    });
+    const fail = (why) => failOver(why);
+    p.addListener("ready", ({ device_id }) => { sdk.deviceId = device_id; sdk.loading = false; });
+    p.addListener("not_ready", () => { sdk.deviceId = null; });
+    p.addListener("initialization_error", ({ message }) => fail(message));
+    p.addListener("authentication_error", () => {
+      sdk.player = null; sdk.loading = false;
+      toast("Log in again to turn on the built-in player", { label: "Log in", run: () => { logout(); login(); } });
+    });
+    p.addListener("account_error", () => fail("Premium required"));
+    p.addListener("playback_error", ({ message }) => fail(message || "playback error"));
+    // Songs skipping by themselves = the copy-protection licence failed on this PC.
+    p.addListener("player_state_changed", (st) => {
+      const uri = st?.track_window?.current_track?.uri;
+      if (!uri) return;
+      sdk.lastState = st;
+      if (uri !== sdk.lastUri) {
+        sdk.lastUri = uri;
+        if (Date.now() - lastUserAction > 2500) sdk.autoSkips.push(Date.now());
+        sdk.autoSkips = sdk.autoSkips.filter((t) => Date.now() - t < 10000);
+        if (sdk.autoSkips.length >= 3) fail("songs kept skipping");
+      }
+    });
+    p.connect();
+    sdk.player = p;
+  };
+  const tag = document.createElement("script");
+  tag.src = "https://sdk.scdn.co/spotify-player.js";
+  tag.onerror = () => { sdk.loading = false; sdk.failed = true; };
+  document.head.append(tag);
+}
+
+// The browser engine only allows audio after a click, so unlock it on the first one.
+document.addEventListener("pointerdown", () => sdk.player?.activateElement?.(), { once: true, capture: true });
+
+// ---------- Jams (joined through the Spotify app; Spotify has no API for Jams) ----------
+const JAM_RE = /https:\/\/(?:open\.spotify\.com\/socialsession\/[A-Za-z0-9_-]+|spotify\.link\/[A-Za-z0-9_-]+)[^\s"]*/;
+const parseJam = (text) => JAM_RE.exec(text || "")?.[0] || null;
+let rehideTimer;
+
+function openJamModal(link = "") {
+  $("jamLink").value = link;
+  $("jamSteps").hidden = true;
+  $("btnJoinJam").textContent = "Join Jam";
+  $("jamModal").classList.add("open");
+  setTimeout(() => $("jamLink").focus(), 50);
+}
+function closeJamModal() { $("jamModal").classList.remove("open"); }
+
+// Opens a Jam in the Spotify app (shown for a while so its Join button can be pressed). Returns true on success.
+async function openJamInSpotify(link) {
+  clearTimeout(rehideTimer);
+  await invoke("set_hide_spotify", { on: false }).catch(() => {});
+  try {
+    const id = await invoke("resolve_jam", { url: link });
+    await invoke("open_spotify_link", { url: `spotify:socialsession:${id}` });
+  } catch (e) { toast(String(e)); finishJam(); return false; }
+  party.history = [{ link, at: Date.now() }, ...party.history.filter((h) => h.link !== link)].slice(0, 5);
+  store.set("jamHistory", party.history);
+  rehideTimer = setTimeout(finishJam, 90000);
+  return true;
+}
+
+async function joinJam() {
+  const link = parseJam($("jamLink").value.trim());
+  if (!link) { toast("Paste a Jam link (open.spotify.com/socialsession/… or spotify.link/…)"); return; }
+  $("btnJoinJam").textContent = "Opening…";
+  if (!(await openJamInSpotify(link))) { $("btnJoinJam").textContent = "Join Jam"; return; }
+  $("jamSteps").hidden = false;
+  $("btnJoinJam").textContent = "Done";
+  $("btnJoinJam").onclick = () => { closeJamModal(); finishJam(); };
+}
+
+function finishJam() {
+  clearTimeout(rehideTimer);
+  party.hosting = false;
+  $("btnJoinJam").onclick = null;
+  if (settings.hideSpotify) invoke("set_hide_spotify", { on: true }).catch(() => {});
+  setTimeout(poll, 800);
+}
+
+// ---------- Spotify links ----------
+const LINK_RE = /(?:open\.spotify\.com\/(?:intl-[a-z-]+\/)?|spotify:)(track|album|playlist|artist)[/:]([A-Za-z0-9]{22})/;
+function parseLink(text) {
+  const m = LINK_RE.exec(text || "");
+  return m ? { type: m[1], id: m[2], uri: `spotify:${m[1]}:${m[2]}` } : null;
+}
+
+async function openLink(link) {
+  if (!auth) { toast("Log in first"); return; }
+  if (link.type === "track") await play({ uris: [link.uri] });
+  else await play({ context_uri: link.uri });
+  toast(`Playing the ${link.type} from your link`);
+}
+
+let lastClipboard = "";
+async function checkClipboard() {
+  if (!settings.clipboard || !auth) return;
+  const text = await invoke("read_clipboard").catch(() => null);
+  if (!text || text === lastClipboard) return;
+  lastClipboard = text;
+  const jam = parseJam(text);
+  if (jam && party.hosting) {
+    // this is the invite for the Jam we're hosting
+    party.invite = jam;
+    toast("Jam invite link ready, send it to your friends");
+    if (view.tab === "party") renderParty();
+    return;
+  }
+  if (jam) { toast("Jam link copied", { label: "Join", run: () => { switchTab("party"); joinFromParty(jam); } }); return; }
+  const link = parseLink(text);
+  if (!link || link.uri === player.item?.uri) return;
+  toast(`Spotify ${link.type} link copied`, { label: "Play", run: () => openLink(link) });
+}
+
+async function shareCurrent() {
+  if (!player.item) { toast("Nothing playing to share"); return; }
+  const url = `https://open.spotify.com/track/${player.item.uri.split(":").pop()}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    lastClipboard = url; // don't offer our own link back
+    toast("Song link copied, paste it to a friend");
+  } catch { toast(url); }
+}
+
+// ---------- playback state ----------
+const player = { item: null, playing: false, progress: 0, duration: 0, at: performance.now(), volume: 50, deviceId: null, deviceName: "" };
+let pollTimer = null;
+
+async function poll() {
+  if (!auth) return;
+  try {
+    const p = await api("/me/player");
+    if (!p) {
+      player.playing = false;
+      player.deviceId = null;
+      player.deviceName = "";
+    } else {
+      player.playing = p.is_playing;
+      player.progress = p.progress_ms || 0;
+      player.at = performance.now();
+      player.deviceId = p.device?.id || null;
+      player.deviceName = p.device?.name || "";
+      player.shuffle = !!p.shuffle_state;
+      player.repeat = p.repeat_state || "off";
+      if (p.device && typeof p.device.volume_percent === "number" && !volumeDragging) player.volume = p.device.volume_percent;
+      if (p.item && p.item.uri !== player.item?.uri) setTrack(p.item);
+      else if (!p.item && p.currently_playing_type !== "track") player.item = player.item; // ads/podcasts: keep last
+      player.duration = p.item?.duration_ms || player.duration;
+    }
+  } catch {}
+  renderPlayer();
+  // ~3s while playing (the progress bar fills the gaps itself), slower when idle or hidden
+  let delay = document.hidden ? 15000 : player.playing ? 3000 : 6000;
+  if (Date.now() < rateLimitedUntil) delay = Math.max(delay, rateLimitedUntil - Date.now() + 500);
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(poll, delay);
+}
+
+function artistsOf(track) { return (track.artists || []).map((a) => a.name).join(", "); }
+function bestImage(images, min = 300) {
+  if (!images?.length) return "";
+  const sorted = [...images].sort((a, b) => (a.width || 0) - (b.width || 0));
+  return (sorted.find((i) => (i.width || 0) >= min) || sorted[sorted.length - 1]).url;
+}
+
+let bgFront = 0, coverFront = 0;
+function swapText(el, text) {
+  if (el.textContent === text) return;
+  el.textContent = text;
+  el.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 450, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+}
+function setTrack(item) {
+  player.item = item;
+  const art = bestImage(item.album?.images, 600);
+  swapText($("trackTitle"), item.name);
+  swapText($("trackArtist"), artistsOf(item));
+  if (art) {
+    const covers = [$("coverA"), $("coverB")];
+    const nextCover = covers[1 - coverFront], oldCover = covers[coverFront];
+    nextCover.onload = () => {
+      nextCover.classList.add("on");
+      oldCover.classList.remove("on");
+      $("coverEmpty").hidden = true;
+    };
+    nextCover.src = art;
+    coverFront = 1 - coverFront;
+    $("vizInfoArt").src = bestImage(item.album?.images, 200) || art;
+    const layers = [$("bgA"), $("bgB")];
+    const next = 1 - bgFront;
+    const small = bestImage(item.album?.images, 200) || art;
+    layers[next].style.backgroundImage = `url("${small}")`;
+    layers[next].classList.add("on");
+    layers[bgFront].classList.remove("on");
+    bgFront = next;
+    tintFrom(small);
+  }
+  $("vizInfoTitle").textContent = item.name;
+  $("vizInfoSub").textContent = `${artistsOf(item)}${item.album?.name ? " / " + item.album.name : ""}`;
+  if (lyricsOpen) showLyrics();
+  renderLike();
+  refreshLike(item);
+  markCurrent();
+  if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(900);
+}
+
+// Average colour of the cover, used for the wave and accent colour.
+function tintFrom(url) {
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+    try {
+      const c = document.createElement("canvas");
+      c.width = c.height = 16;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(img, 0, 0, 16, 16);
+      const d = ctx.getImageData(0, 0, 16, 16).data;
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const max = Math.max(d[i], d[i + 1], d[i + 2]), min = Math.min(d[i], d[i + 1], d[i + 2]);
+        const w = 1 + (max - min) / 32; // favour colourful pixels
+        r += d[i] * w; g += d[i + 1] * w; b += d[i + 2] * w; n += w;
+      }
+      let col = [r / n, g / n, b / n];
+      const peak = Math.max(...col, 1);
+      col = col.map((v) => Math.round(Math.min(255, (v / peak) * 235))); // brighten
+      Viz.setColor(col);
+      document.documentElement.style.setProperty("--accent", `rgb(${col.join(",")})`);
+    } catch {}
+  };
+  img.src = url;
+}
+
+// ---------- player UI ----------
+const fmt = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+let seeking = false, volumeDragging = false;
+
+function currentProgress() {
+  return Math.min(player.duration, player.progress + (player.playing ? performance.now() - player.at : 0));
+}
+
+function renderModes() {
+  $("btnShuffle").classList.toggle("on", !!player.shuffle);
+  $("btnShuffle").title = player.shuffle ? "Shuffle: on" : "Shuffle: off";
+  const r = player.repeat || "off";
+  $("btnRepeat").classList.toggle("on", r !== "off");
+  $("btnRepeat").classList.toggle("track", r === "track");
+  $("btnRepeat").title = r === "track" ? "Repeat: this song" : r === "context" ? "Repeat: on" : "Repeat: off";
+}
+
+async function toggleShuffle() {
+  const next = !player.shuffle;
+  player.shuffle = next; renderModes();
+  try { await api("/me/player/shuffle", { method: "PUT", query: { state: next } }); }
+  catch (e) { player.shuffle = !next; renderModes(); toast(e.message); }
+  if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(700);
+}
+
+async function cycleRepeat() {
+  const order = ["off", "context", "track"];
+  const prev = player.repeat || "off";
+  const next = order[(order.indexOf(prev) + 1) % 3];
+  player.repeat = next; renderModes();
+  try { await api("/me/player/repeat", { method: "PUT", query: { state: next } }); }
+  catch (e) { player.repeat = prev; renderModes(); toast(e.message); }
+}
+
+function renderPlayer() {
+  renderModes();
+  $("btnPlay").classList.toggle("playing", player.playing);
+  if (!volumeDragging) setVolumeUI(player.volume);
+  $("deviceLabel").textContent = player.deviceName ? `Playing on ${player.deviceName}` : "";
+  if (!player.item) {
+    swapText($("trackTitle"), "Nothing playing");
+    $("trackArtist").textContent = "\u00a0";
+  }
+}
+
+function setVolumeUI(v) {
+  $("volume").value = v;
+  $("volume").style.setProperty("--val", v + "%");
+  $("volPct").textContent = v + "%";
+}
+
+// Progress bar runs on the display's refresh rate so it glides instead of stepping.
+let lastNow = "", lastTotal = "";
+function tickProgress() {
+  if (!seeking && !document.hidden) {
+    const pos = currentProgress();
+    const pct = player.duration ? (pos / player.duration) * 100 : 0;
+    $("progressFill").style.width = pct + "%";
+    $("progressKnob").style.left = pct + "%";
+    const now = fmt(pos), total = fmt(player.duration);
+    if (now !== lastNow) $("timeNow").textContent = lastNow = now;
+    if (total !== lastTotal) $("timeTotal").textContent = lastTotal = total;
+    if (lyricsOpen) syncLyrics(pos);
+  }
+  requestAnimationFrame(tickProgress);
+}
+
+async function togglePlay() {
+  lastUserAction = Date.now();
+  try {
+    if (player.playing) {
+      player.progress = currentProgress(); player.at = performance.now(); player.playing = false; renderPlayer();
+      await api("/me/player/pause", { method: "PUT" });
+    } else {
+      const id = await ensureDevice();
+      player.at = performance.now(); player.playing = true; renderPlayer();
+      await api("/me/player/play", { method: "PUT", query: { device_id: id } });
+    }
+  } catch (e) { toast(e.message); }
+  setTimeout(poll, 400);
+}
+
+async function skip(dir) {
+  lastUserAction = Date.now();
+  try { await api(dir > 0 ? "/me/player/next" : "/me/player/previous", { method: "POST" }); }
+  catch (e) { toast(e.message); }
+  setTimeout(poll, 400);
+}
+
+function bindSeek() {
+  const bar = $("progressBar");
+  const pctAt = (e) => { const r = bar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
+  const show = (p) => {
+    $("progressFill").style.width = p * 100 + "%";
+    $("progressKnob").style.left = p * 100 + "%";
+    $("timeNow").textContent = fmt(p * player.duration);
+  };
+  bar.addEventListener("pointerdown", (e) => {
+    if (!player.duration) return;
+    seeking = true; bar.classList.add("drag"); bar.setPointerCapture(e.pointerId); show(pctAt(e));
+  });
+  bar.addEventListener("pointermove", (e) => { if (seeking) show(pctAt(e)); });
+  bar.addEventListener("pointerup", async (e) => {
+    if (!seeking) return;
+    const ms = Math.round(pctAt(e) * player.duration);
+    player.progress = ms; player.at = performance.now();
+    seeking = false; bar.classList.remove("drag");
+    try { await api("/me/player/seek", { method: "PUT", query: { position_ms: ms } }); } catch (err) { toast(err.message); }
+  });
+}
+
+let volTimer;
+function bindVolume() {
+  const v = $("volume");
+  v.addEventListener("input", () => {
+    volumeDragging = true;
+    player.volume = +v.value;
+    v.style.setProperty("--val", v.value + "%");
+    $("volPct").textContent = v.value + "%";
+    clearTimeout(volTimer);
+    volTimer = setTimeout(async () => {
+      try { await api("/me/player/volume", { method: "PUT", query: { volume_percent: player.volume } }); }
+      catch (e) { toast(e.reason === "VOLUME_CONTROL_DISALLOW" ? "This device doesn't allow volume control" : e.message); }
+      volumeDragging = false;
+    }, 250);
+  });
+}
+
+// ---------- lyrics (from LRCLIB, a free open lyrics database) ----------
+let lyricsOpen = false, lyricsLines = [], lyricsIndex = -1, lyricsFor = null, userScrollUntil = 0;
+const lyricsCache = new Map();
+
+function parseLrc(text) {
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const stamps = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+    if (!stamps.length) continue;
+    const words = line.replace(/\[[^\]]*\]/g, "").trim();
+    for (const m of stamps) out.push({ t: (Number(m[1]) * 60 + Number(m[2])) * 1000, text: words });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+async function fetchLyrics(item) {
+  if (lyricsCache.has(item.uri)) return lyricsCache.get(item.uri);
+  const base = { track_name: item.name, artist_name: item.artists?.[0]?.name || "" };
+  let j = null;
+  try {
+    const r = await fetch("https://lrclib.net/api/get?" + new URLSearchParams({
+      ...base, album_name: item.album?.name || "", duration: Math.round(item.duration_ms / 1000),
+    }));
+    if (r.ok) j = await r.json();
+  } catch {}
+  if (!j || (!j.syncedLyrics && !j.plainLyrics && !j.instrumental)) {
+    try {
+      const r = await fetch("https://lrclib.net/api/search?" + new URLSearchParams(base));
+      if (r.ok) { const list = await r.json(); j = list.find((x) => x.syncedLyrics) || list.find((x) => x.plainLyrics) || null; }
+    } catch {}
+  }
+  const res = j?.instrumental ? { instrumental: true }
+    : j?.syncedLyrics ? { synced: parseLrc(j.syncedLyrics) }
+    : j?.plainLyrics ? { plain: j.plainLyrics }
+    : null;
+  lyricsCache.set(item.uri, res);
+  return res;
+}
+
+function lyricsMessage(text) {
+  const box = $("lyricsLines");
+  box.className = "lyrics-lines";
+  box.replaceChildren();
+  const m = document.createElement("div");
+  m.className = "lyrics-msg";
+  m.textContent = text;
+  box.append(m);
+}
+
+async function showLyrics() {
+  const item = player.item;
+  lyricsLines = []; lyricsIndex = -1;
+  if (!item) { lyricsMessage("Play something to see lyrics"); return; }
+  lyricsFor = item.uri;
+  lyricsMessage("Loading lyrics…");
+  const res = await fetchLyrics(item);
+  if (lyricsFor !== item.uri || !lyricsOpen) return;
+  const box = $("lyricsLines");
+  if (!res) return lyricsMessage("No lyrics found for this song");
+  if (res.instrumental) return lyricsMessage("Instrumental");
+  box.replaceChildren();
+  if (res.synced) {
+    box.className = "lyrics-lines";
+    lyricsLines = res.synced;
+    lyricsLines.forEach((l, i) => {
+      const d = document.createElement("div");
+      d.className = "ly";
+      d.textContent = l.text || "\u266a";
+      d.addEventListener("click", async () => {
+        player.progress = l.t; player.at = performance.now();
+        try { await api("/me/player/seek", { method: "PUT", query: { position_ms: Math.round(l.t) } }); } catch (e) { toast(e.message); }
+      });
+      box.append(d);
+    });
+    $("lyricsScroll").scrollTop = 0;
+  } else {
+    box.className = "lyrics-lines plain";
+    for (const line of res.plain.split(/\r?\n/)) {
+      const d = document.createElement("div");
+      d.className = "ly";
+      d.textContent = line || "\u00a0";
+      box.append(d);
+    }
+  }
+}
+
+function syncLyrics(pos) {
+  if (!lyricsLines.length) return;
+  let i = -1;
+  for (let k = 0; k < lyricsLines.length && lyricsLines[k].t <= pos + 200; k++) i = k;
+  if (i === lyricsIndex) return;
+  lyricsIndex = i;
+  const els = $("lyricsLines").children;
+  for (let k = 0; k < els.length; k++) {
+    els[k].classList.toggle("now", k === i);
+    els[k].classList.toggle("past", k < i);
+  }
+  if (i >= 0 && Date.now() > userScrollUntil) {
+    const el = els[i], sc = $("lyricsScroll");
+    sc.scrollTo({ top: el.offsetTop - sc.clientHeight / 2 + el.offsetHeight / 2, behavior: "smooth" });
+  }
+}
+
+function toggleLyrics() {
+  lyricsOpen = !lyricsOpen;
+  $("btnLyrics").classList.toggle("on", lyricsOpen);
+  $("lyrics").hidden = !lyricsOpen;
+  document.querySelector(".player").classList.toggle("show-lyrics", lyricsOpen);
+  if (lyricsOpen) showLyrics();
+}
+
+// ---------- full-screen visualizer ----------
+let vizFull = false;
+async function setVizFull(on) {
+  if (on === vizFull) return;
+  vizFull = on;
+  const card = $("vizCard");
+  // frosted panels trap fixed elements, so the card moves to <body> while full screen
+  if (on) document.body.append(card); else document.querySelector(".stage").append(card);
+  card.classList.toggle("full", on);
+  try { await appWindow.setFullscreen(on); } catch {}
+}
+
+// ---------- recent searches ----------
+const recents = Object.assign({ queries: [], tracks: [] }, store.get("recents", {}));
+function remember(query, track) {
+  if (query) recents.queries = [query, ...recents.queries.filter((q) => q.toLowerCase() !== query.toLowerCase())].slice(0, 8);
+  if (track) {
+    const slim = {
+      uri: track.uri, name: track.name, type: "track", duration_ms: track.duration_ms,
+      artists: (track.artists || []).map((a) => ({ name: a.name })),
+      album: { images: [{ url: bestImage(track.album?.images, 64), width: 64 }] },
+    };
+    recents.tracks = [slim, ...recents.tracks.filter((t) => t.uri !== track.uri)].slice(0, 20);
+  }
+  store.set("recents", recents);
+}
+
+function sectionTitle(text, actionText, action) {
+  const d = document.createElement("div");
+  d.className = "recent-title";
+  const span = document.createElement("span");
+  span.textContent = text;
+  d.append(span);
+  if (actionText) {
+    const b = document.createElement("button");
+    b.textContent = actionText;
+    b.addEventListener("click", action);
+    d.append(b);
+  }
+  return d;
+}
+
+function renderRecents() {
+  clearList();
+  if (!recents.queries.length && !recents.tracks.length) { setFoot("Search for a song or artist"); return; }
+  setFoot("");
+  const list = $("list");
+  if (recents.queries.length) {
+    list.append(sectionTitle("Recent searches", "Clear", () => { recents.queries = []; recents.tracks = []; store.set("recents", recents); renderRecents(); }));
+    const chips = document.createElement("div");
+    chips.className = "chips";
+    recents.queries.forEach((q, i) => {
+      const c = document.createElement("button");
+      c.className = "chip";
+      c.style.animationDelay = i * 30 + "ms";
+      c.textContent = q;
+      c.addEventListener("click", () => { $("searchInput").value = q; view.query = q; runSearch(); });
+      chips.append(c);
+    });
+    list.append(chips);
+  }
+  if (recents.tracks.length) {
+    list.append(sectionTitle("Recently played from search"));
+    appendTracks(recents.tracks, (_t, index) => play({ uris: view.tracks.slice(index, index + 50).map((x) => x.uri) }));
+  }
+}
+
+// ---------- like + add to playlist ----------
+const likedCache = new Map();
+const hasScope = (sc) => !auth?.scope || auth.scope.split(" ").includes(sc);
+function needsRelogin(what) {
+  toast(`Log in again to ${what}`, { label: "Log in", run: () => { logout(); login(); } });
+}
+
+function renderLike() {
+  const liked = player.item ? likedCache.get(player.item.uri) === true : false;
+  $("btnLike").classList.toggle("liked", liked);
+  $("btnLike").title = liked ? "Remove from Liked Songs" : "Like";
+}
+
+async function refreshLike(item) {
+  if (!item || likedCache.has(item.uri)) { renderLike(); return; }
+  try {
+    const j = await api("/me/library/contains", { query: { uris: item.uri } });
+    likedCache.set(item.uri, Array.isArray(j) && j[0] === true);
+  } catch {}
+  if (player.item?.uri === item.uri) renderLike();
+}
+
+async function toggleLike(track) {
+  const item = track && track.uri ? track : player.item;
+  if (!item) { toast("Nothing playing"); return; }
+  if (!hasScope("user-library-modify")) return needsRelogin("like songs");
+  const was = likedCache.get(item.uri) === true;
+  likedCache.set(item.uri, !was);
+  renderLike();
+  if (!was) { $("btnLike").classList.remove("pop"); void $("btnLike").offsetWidth; $("btnLike").classList.add("pop"); }
+  try {
+    await api("/me/library", { method: was ? "DELETE" : "PUT", query: { uris: item.uri } });
+    toast(was ? "Removed from Liked Songs" : "Added to Liked Songs");
+    if (view.tab === "liked") loadLiked();
+  } catch (e) {
+    likedCache.set(item.uri, was);
+    renderLike();
+    e.status === 403 ? needsRelogin("like songs") : toast(e.message);
+  }
+}
+
+let myPlaylists = null, myPlaylistsAt = 0;
+async function loadMyPlaylists() {
+  if (myPlaylists && Date.now() - myPlaylistsAt < 60000) return myPlaylists;
+  const out = [];
+  for (let offset = 0; offset < 200; offset += 50) {
+    const j = await api("/me/playlists", { query: { limit: 50, offset } });
+    out.push(...(j.items || []).filter((p) => p && (p.owner?.id === me?.id || p.collaborative)));
+    if (!j.next) break;
+  }
+  myPlaylists = out; myPlaylistsAt = Date.now();
+  return out;
+}
+
+function closeAddMenu() { $("addMenu").classList.remove("open"); $("btnAdd").classList.remove("open"); }
+
+let addTarget = null; // the song the playlist menu adds
+async function openAddMenu(track) {
+  if ($("addMenu").classList.contains("open") && !track) { closeAddMenu(); return; }
+  addTarget = track || player.item;
+  if (!addTarget) { toast("Nothing playing"); return; }
+  $("addTitle").textContent = track ? `Add "${track.name}" to playlist` : "Add to playlist";
+  if (!hasScope("playlist-modify-private")) return needsRelogin("add songs to playlists");
+  $("addMenu").classList.add("open");
+  $("btnAdd").classList.add("open");
+  const list = $("addList");
+  list.replaceChildren(Object.assign(document.createElement("div"), { className: "pop-msg", textContent: "Loading…" }));
+  try {
+    const pls = await loadMyPlaylists();
+    list.replaceChildren();
+    if (!pls.length) list.append(Object.assign(document.createElement("div"), { className: "pop-msg", textContent: "No playlists of yours yet. Create one above." }));
+    for (const pl of pls) {
+      const b = document.createElement("button");
+      b.className = "pop-item";
+      const art = bestImage(pl.images, 64);
+      const img = document.createElement(art ? "img" : "div");
+      if (art) { img.src = art; img.alt = ""; } else img.className = "ph";
+      const name = document.createElement("span");
+      name.textContent = pl.name;
+      b.append(img, name);
+      b.addEventListener("click", () => addToPlaylist(pl));
+      list.append(b);
+    }
+  } catch (e) { list.replaceChildren(Object.assign(document.createElement("div"), { className: "pop-msg", textContent: e.message })); }
+}
+
+async function addToPlaylist(pl) {
+  const item = addTarget || player.item;
+  if (!item) return;
+  closeAddMenu();
+  try {
+    await api(`/playlists/${pl.id}/items`, { method: "POST", body: { uris: [item.uri] } });
+    toast(`Added to ${pl.name}`);
+  } catch (e) { e.status === 403 ? needsRelogin("add songs to playlists") : toast(e.message); }
+}
+
+async function createPlaylistAndAdd() {
+  const name = $("newPlName").value.trim();
+  if (!name) { $("newPlName").focus(); return; }
+  try {
+    const pl = await api("/me/playlists", { method: "POST", body: { name, public: false } });
+    $("newPlName").value = "";
+    myPlaylists = null;
+    await addToPlaylist(pl);
+  } catch (e) { e.status === 403 ? needsRelogin("create playlists") : toast(e.message); }
+}
+
+// ---------- right-click menu for songs ----------
+function showMenu(ev, title, items) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const m = $("ctxMenu");
+  m.replaceChildren();
+  if (title) { const h = document.createElement("div"); h.className = "ctx-head"; h.textContent = title; m.append(h); }
+  for (const it of items) {
+    const b = document.createElement("button");
+    b.textContent = it.label;
+    b.addEventListener("click", (e) => { e.stopPropagation(); m.classList.remove("open"); it.run(); });
+    m.append(b);
+  }
+  m.classList.add("open");
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.min(ev.clientX, innerWidth - w - 8) + "px";
+  m.style.top = Math.min(ev.clientY, innerHeight - h - 8) + "px";
+}
+document.addEventListener("click", () => $("ctxMenu").classList.remove("open"));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("ctxMenu").classList.remove("open"); });
+
+async function trackMenu(ev, track) {
+  const liked = likedCache.get(track.uri);
+  showMenu(ev, `${track.name} · ${artistsOf(track)}`, [
+    { label: "Play now", run: () => play({ uris: [track.uri] }) },
+    { label: "Add to queue", run: () => addToQueue(track) },
+    { label: liked ? "Remove from Liked Songs" : "Like", run: () => toggleLike(track) },
+    { label: "Add to playlist…", run: () => openAddMenu(track) },
+    { label: "Copy song link", run: () => copyText(`https://open.spotify.com/track/${track.uri.split(":").pop()}`, "Song link copied") },
+  ]);
+  if (liked === undefined) {
+    // find out in the background so the label is right next time
+    api("/me/library/contains", { query: { uris: track.uri } }).then((j) => likedCache.set(track.uri, Array.isArray(j) && j[0] === true)).catch(() => {});
+  }
+}
+
+async function copyText(text, msg) {
+  try { await navigator.clipboard.writeText(text); lastClipboard = text; toast(msg); } catch { toast(text); }
+}
+
+// ---------- queue ----------
+let queueData = null, queueTimer = null;
+async function addToQueue(track) {
+  try {
+    const id = await ensureDevice();
+    await api("/me/player/queue", { method: "POST", query: { uri: track.uri, device_id: id } });
+    toast(`Added "${track.name}" to the queue`);
+    if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(600);
+  } catch (e) { toast(e.message); }
+}
+
+async function fetchQueue() {
+  try { queueData = await api("/me/player/queue"); } catch (e) { queueData = { error: e.message }; }
+  return queueData;
+}
+function refreshQueueSoon(ms = 500) {
+  clearTimeout(queueTimer);
+  queueTimer = setTimeout(async () => {
+    await fetchQueue();
+    if (view.tab === "queue") renderQueue($("list"));
+    if (view.tab === "party") renderParty();
+  }, ms);
+}
+
+// Renders "Now playing" + "Next up" into a container. Returns rows appended.
+function renderQueue(box, { limit = 30, clear = true } = {}) {
+  if (clear) { box.replaceChildren(); view.tracks = []; }
+  const q = queueData;
+  if (!q) { setFoot("Loading…"); return; }
+  if (q.error) { setFoot(q.error); return; }
+  setFoot("");
+  const section = (t) => { const d = document.createElement("div"); d.className = "q-section"; d.textContent = t; box.append(d); };
+  if (q.currently_playing) {
+    section("Now playing");
+    const row = trackRow(q.currently_playing, () => {});
+    row.classList.add("current");
+    box.append(row);
+  }
+  const next = (q.queue || []).filter((t) => t && t.type === "track").slice(0, limit);
+  section(next.length ? "Next up" : "Nothing queued. Right-click any song and choose Add to queue");
+  next.forEach((t, i) => {
+    const row = trackRow(t, () => play({ uris: [t.uri] }));
+    const num = document.createElement("span");
+    num.className = "q-num";
+    num.textContent = i + 1;
+    row.prepend(num);
+    row.title = "Click to play now, right-click for more";
+    row.style.setProperty("--i", Math.min(i, 18));
+    box.append(row);
+  });
+}
+
+async function loadQueue() {
+  clearList();
+  setFoot("Loading…");
+  await fetchQueue();
+  if (view.tab === "queue") renderQueue($("list"));
+}
+
+// ---------- recently played ----------
+async function loadRecent() {
+  clearList();
+  setFoot("Loading…");
+  try {
+    const j = await api("/me/player/recently-played", { query: { limit: 50 } });
+    if (view.tab !== "recent") return;
+    // drop back-to-back repeats of the same song
+    const tracks = [];
+    for (const it of j.items || []) if (it?.track && tracks[tracks.length - 1]?.uri !== it.track.uri) tracks.push(it.track);
+    appendTracks(tracks, (_t, index) => play({ uris: view.tracks.slice(index, index + 50).map((x) => x.uri) }));
+    setFoot(view.tracks.length ? "" : "Nothing played recently");
+  } catch (e) {
+    if (e.status === 401 || e.status === 403) { setFoot("Log in again to see recently played"); needsRelogin("see recently played"); }
+    else setFoot(e.message);
+  }
+}
+
+// ---------- party (Jams) ----------
+const party = { hosting: false, invite: null, history: store.get("jamHistory", []), joining: false };
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+async function hostJam() {
+  party.hosting = true;
+  party.invite = null;
+  clearTimeout(rehideTimer);
+  await invoke("set_hide_spotify", { on: false }).catch(() => {});
+  await invoke("open_spotify").catch(() => {});
+  rehideTimer = setTimeout(finishJam, 180000);
+  renderParty();
+}
+
+async function joinFromParty(link) {
+  const l = parseJam(link || "");
+  if (!l) { toast("Paste a Jam link (open.spotify.com/socialsession/… or spotify.link/…)"); return; }
+  party.joining = true;
+  renderParty();
+  if (!(await openJamInSpotify(l))) party.joining = false;
+  renderParty();
+}
+
+function renderParty() {
+  if (view.tab !== "party") return;
+  const box = $("list");
+  const keep = box.querySelector("#partyJoinInput")?.value || "";
+  box.replaceChildren();
+  setFoot("");
+
+  const hero = el("div", "party-hero");
+  const orbs = el("div", "orbs");
+  for (const [l, t, s] of [[30, 20, 60], [60, 50, 44], [10, 60, 36]]) {
+    const o = el("span"); o.style.left = l + "px"; o.style.top = t + "px"; o.style.width = o.style.height = s + "px"; o.style.animationDelay = -l / 10 + "s"; orbs.append(o);
+  }
+  hero.append(orbs, el("h3", null, "Party"), el("p", null, "Listen together with Spotify Jam. Everyone hears the same songs and can add to the queue."));
+  box.append(hero);
+
+  // host
+  const host = el("div", "party-card");
+  const hh = el("h4"); if (party.hosting) hh.append(el("span", "live-dot")); hh.append(party.hosting ? "Hosting a Jam" : "Host a Jam");
+  host.append(hh);
+  if (!party.hosting) {
+    host.append(el("p", null, "Spotify opens so you can start the Jam, then hides again."));
+    const b = el("button", "pill go", "Start a Jam");
+    b.addEventListener("click", hostJam);
+    host.append(b);
+  } else {
+    const steps = el("div", "party-steps");
+    for (const [n, t] of [["1", "In Spotify, click the Jam button (people icon) by the song"], ["2", "Choose Start a Jam, then copy the invite link"], ["3", "Come back here: the link is picked up automatically"]]) {
+      const d = el("div"); d.append(el("b", null, n), el("span", null, t)); steps.append(d);
+    }
+    host.append(steps);
+    if (party.invite) {
+      const inv = el("div", "invite");
+      inv.append(el("span", null, party.invite));
+      const c = el("button", "pill", "Copy");
+      c.addEventListener("click", () => copyText(party.invite, "Invite copied, paste it to your friends"));
+      inv.append(c);
+      host.append(inv);
+    }
+    const row = el("div", "party-row"); row.style.marginTop = "10px";
+    const done = el("button", "pill", "Done, hide Spotify");
+    done.addEventListener("click", () => { finishJam(); renderParty(); });
+    row.append(done);
+    host.append(row);
+  }
+  box.append(host);
+
+  // join
+  const join = el("div", "party-card");
+  join.style.animationDelay = "60ms";
+  join.append(el("h4", null, "Join a friend's Jam"), el("p", null, party.joining ? "Spotify opened the Jam. Press Join there, then come back." : "Paste the invite link they sent you."));
+  const row = el("div", "party-row");
+  const input = el("input"); input.id = "partyJoinInput"; input.placeholder = "https://spotify.link/…"; input.value = keep; input.spellcheck = false; input.autocomplete = "off";
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") joinFromParty(input.value); });
+  const go = el("button", "pill go", party.joining ? "Done" : "Join");
+  go.addEventListener("click", () => {
+    if (party.joining) { party.joining = false; finishJam(); renderParty(); }
+    else joinFromParty(input.value);
+  });
+  row.append(input, go);
+  join.append(row);
+  box.append(join);
+
+  // queue
+  const qc = el("div", "party-card");
+  qc.style.animationDelay = "120ms";
+  qc.append(el("h4", null, "Up next"));
+  const qbox = el("div");
+  qc.append(qbox);
+  box.append(qc);
+  if (queueData) renderQueue(qbox, { limit: 8 }); else { qbox.append(el("p", null, "Loading…")); refreshQueueSoon(50); }
+
+  // recent jams
+  if (party.history.length) {
+    const hc = el("div", "party-card");
+    hc.style.animationDelay = "180ms";
+    hc.append(el("h4", null, "Recent Jams"));
+    for (const h of party.history) {
+      const r = el("div", "jam-hist");
+      const mins = Math.round((Date.now() - h.at) / 60000);
+      r.append(el("span", null, mins < 60 ? `${mins} min ago` : mins < 1440 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} d ago`));
+      const again = el("button", "pill", "Rejoin");
+      again.addEventListener("click", () => joinFromParty(h.link));
+      r.append(again);
+      hc.append(r);
+    }
+    box.append(hc);
+  }
+}
+
+// ---------- mini player ----------
+let mini = null; // saved window size/position while in mini mode
+async function toggleMini() {
+  const { LogicalSize, PhysicalSize, PhysicalPosition } = window.__TAURI__.dpi;
+  try {
+    if (!mini) {
+      if (await appWindow.isMaximized()) await appWindow.unmaximize();
+      mini = { size: await appWindow.innerSize(), pos: await appWindow.outerPosition() };
+      document.body.classList.add("mini");
+      await appWindow.setMinSize(new LogicalSize(320, 120));
+      await appWindow.setSize(new LogicalSize(400, 150));
+      await appWindow.setAlwaysOnTop(true);
+      const mon = await window.__TAURI__.window.currentMonitor();
+      if (mon) {
+        const scale = mon.scaleFactor || 1;
+        const w = 400 * scale, h = 150 * scale, margin = 24 * scale;
+        const area = mon.workArea || { position: mon.position, size: mon.size };
+        await appWindow.setPosition(new PhysicalPosition(
+          Math.round(area.position.x + area.size.width - w - margin),
+          Math.round(area.position.y + area.size.height - h - margin)
+        ));
+      }
+    } else {
+      const saved = mini;
+      mini = null;
+      await appWindow.setAlwaysOnTop(false);
+      await appWindow.setMinSize(new LogicalSize(780, 500));
+      await appWindow.setSize(new PhysicalSize(saved.size.width, saved.size.height));
+      await appWindow.setPosition(new PhysicalPosition(saved.pos.x, saved.pos.y));
+      document.body.classList.remove("mini");
+    }
+  } catch (e) {
+    toast("Mini player: " + (e?.message || e));
+  }
+  requestAnimationFrame(moveTabIndicator);
+}
+
+// ---------- library list ----------
+const view = { tab: "search", query: "", next: null, tracks: [], playlist: null };
+
+function trackRow(track, onClick) {
+  const row = document.createElement("div");
+  row.className = "row";
+  row.dataset.uri = track.uri;
+  const art = bestImage(track.album?.images, 64);
+  const img = document.createElement(art ? "img" : "div");
+  if (art) { img.src = art; img.loading = "lazy"; img.alt = ""; } else img.className = "ph";
+  const txt = document.createElement("div");
+  txt.className = "txt";
+  const name = document.createElement("div"); name.className = "name"; name.textContent = track.name;
+  const by = document.createElement("div"); by.className = "by"; by.textContent = artistsOf(track);
+  txt.append(name, by);
+  const dur = document.createElement("div"); dur.className = "dur"; dur.textContent = fmt(track.duration_ms);
+  row.append(img, txt, dur);
+  row.addEventListener("click", onClick);
+  row.addEventListener("contextmenu", (e) => trackMenu(e, track));
+  return row;
+}
+
+function djRow() {
+  const row = document.createElement("div");
+  row.className = "row";
+  const art = document.createElement("div");
+  art.className = "dj-art";
+  art.textContent = "DJ";
+  const txt = document.createElement("div");
+  txt.className = "txt";
+  const name = document.createElement("div"); name.className = "name"; name.textContent = "DJ";
+  const by = document.createElement("div"); by.className = "by"; by.textContent = "Spotify's AI DJ (beta: may not start from here)";
+  txt.append(name, by);
+  row.append(art, txt);
+  row.addEventListener("click", () => play({ context_uri: "spotify:playlist:37i9dQZF1EYkqdzj48dyYq" }));
+  return row;
+}
+
+function playlistRow(pl) {
+  const row = document.createElement("div");
+  row.className = "row";
+  const art = bestImage(pl.images, 64);
+  const img = document.createElement(art ? "img" : "div");
+  if (art) { img.src = art; img.loading = "lazy"; img.alt = ""; } else img.className = "ph";
+  const txt = document.createElement("div");
+  txt.className = "txt";
+  const name = document.createElement("div"); name.className = "name"; name.textContent = pl.name;
+  const by = document.createElement("div"); by.className = "by"; by.textContent = pl.owner?.display_name || "";
+  txt.append(name, by);
+  row.append(img, txt);
+  row.addEventListener("click", () => openPlaylist(pl));
+  return row;
+}
+
+function markCurrent() {
+  const uri = player.item?.uri;
+  for (const r of document.querySelectorAll(".row[data-uri]")) r.classList.toggle("current", r.dataset.uri === uri);
+}
+
+function setFoot(text) { $("listFoot").textContent = text; }
+function clearList() { $("list").replaceChildren(); view.tracks = []; view.next = null; }
+
+function addMoreButton(loader) {
+  const b = document.createElement("button");
+  b.className = "pill more";
+  b.textContent = "Load more";
+  b.addEventListener("click", () => { b.remove(); loader(); });
+  $("list").append(b);
+}
+
+function appendTracks(tracks, playFn) {
+  let shown = 0;
+  tracks.forEach((t) => {
+    if (!t || t.is_local || t.type !== "track") return;
+    const index = view.tracks.length;
+    view.tracks.push(t);
+    const row = trackRow(t, () => playFn(t, index));
+    row.style.setProperty("--i", Math.min(shown++, 18));
+    $("list").append(row);
+  });
+  markCurrent();
+}
+
+// Search
+let searchTimer;
+async function runSearch(more = false) {
+  if (!auth) return;
+  const q = view.query.trim();
+  if (parseJam(q) && !more) { $("searchInput").value = ""; view.query = ""; renderRecents(); openJamModal(parseJam(q)); return; }
+  const link = parseLink(q);
+  if (link && !more) { clearList(); setFoot(""); $("searchInput").value = ""; view.query = ""; openLink(link); renderRecents(); return; }
+  if (!more) clearList();
+  if (!q) { renderRecents(); return; }
+  setFoot("Searching…");
+  try {
+    const offset = more ? view.tracks.length : 0;
+    const j = await api("/search", { query: { q, type: "track", limit: 10, offset } });
+    if (q !== view.query.trim() || view.tab !== "search") return;
+    appendTracks(j.tracks?.items || [], (t) => { remember(q, t); play({ uris: [t.uri] }); });
+    setFoot(view.tracks.length ? "" : "No results");
+    if (j.tracks?.next) addMoreButton(() => runSearch(true));
+  } catch (e) { setFoot(e.message); }
+}
+
+// Liked songs
+async function loadLiked(more = false) {
+  if (!more) { clearList(); setFoot("Loading…"); }
+  try {
+    const j = await api("/me/tracks", { query: { limit: 50, offset: more ? view.tracks.length : 0 } });
+    if (view.tab !== "liked") return;
+    appendTracks((j.items || []).map((x) => x.track), (_t, index) => {
+      const uris = view.tracks.slice(index, index + 100).map((x) => x.uri);
+      play({ uris });
+    });
+    setFoot(view.tracks.length ? "" : "No liked songs");
+    if (j.next) addMoreButton(() => loadLiked(true));
+  } catch (e) { setFoot(e.message); }
+}
+
+// Playlists
+async function loadPlaylists(more = false) {
+  if (!more) { clearList(); view.playlists = 0; setFoot("Loading…"); }
+  try {
+    const j = await api("/me/playlists", { query: { limit: 50, offset: more ? view.playlists : 0 } });
+    if (view.tab !== "playlists" || view.playlist) return;
+    if (!more) $("list").append(djRow());
+    let shown = 0;
+    for (const pl of j.items || []) {
+      if (!pl) continue;
+      const row = playlistRow(pl);
+      row.style.setProperty("--i", Math.min(shown++, 18));
+      $("list").append(row);
+      view.playlists++;
+    }
+    setFoot(view.playlists ? "" : "No playlists");
+    if (j.next) addMoreButton(() => loadPlaylists(true));
+  } catch (e) { setFoot(e.message); }
+}
+
+async function openPlaylist(pl, more = false) {
+  view.playlist = pl;
+  $("listHeader").hidden = false;
+  $("listTitle").textContent = pl.name;
+  if (!more) { clearList(); setFoot("Loading…"); }
+  try {
+    const j = await api(`/playlists/${pl.id}/items`, { query: { limit: 50, offset: more ? view.tracks.length : 0 } });
+    if (view.playlist !== pl) return;
+    appendTracks((j.items || []).map((x) => x.item || x.track), (t) =>
+      play({ context_uri: pl.uri, offset: { uri: t.uri } })
+    );
+    setFoot(view.tracks.length ? "" : "Empty playlist");
+    if (j.next) addMoreButton(() => openPlaylist(pl, true));
+  } catch (e) {
+    setFoot(e.status === 403 || e.status === 404
+      ? "Spotify only lets apps list songs in playlists you own. Press Play to play it anyway."
+      : e.message);
+  }
+}
+
+function moveTabIndicator() {
+  const active = document.querySelector(".tab.active");
+  if (!active) return;
+  $("tabInd").style.width = active.offsetWidth + "px";
+  $("tabInd").style.transform = `translateX(${active.offsetLeft}px)`;
+}
+
+function switchTab(tab) {
+  view.tab = tab;
+  view.playlist = null;
+  for (const b of document.querySelectorAll(".tab")) b.classList.toggle("active", b.dataset.tab === tab);
+  moveTabIndicator();
+  setTimeout(moveTabIndicator, 180);
+  setTimeout(moveTabIndicator, 450); // labels animate open, so follow them
+  $("searchBox").hidden = tab !== "search";
+  $("listHeader").hidden = true;
+  if (!auth) { clearList(); setFoot("Log in from Settings to get started"); return; }
+  if (tab === "search") runSearch();
+  if (tab === "liked") loadLiked();
+  if (tab === "playlists") loadPlaylists();
+  if (tab === "recent") loadRecent();
+  if (tab === "queue") loadQueue();
+  if (tab === "party") { clearList(); renderParty(); }
+}
+
+// ---------- settings / account ----------
+let me = null;
+
+function renderAccount() {
+  const loggedIn = !!auth;
+  $("btnLogin").textContent = loggedIn ? "Sign out" : "Log in";
+  $("accountName").textContent = loggedIn ? (me?.display_name || "Logged in") : "Not logged in";
+  $("accountSub").textContent = loggedIn
+    ? (me?.product === "premium" ? "Spotify Premium" : me ? "Spotify account" : "")
+    : "Add your Client ID, then log in";
+  if (!loggedIn) { sdk.player?.disconnect?.(); sdk.player = null; sdk.deviceId = null; sdk.loading = false; }
+  const pic = me?.images?.length ? bestImage(me.images, 64) : "";
+  $("avatar").hidden = !(loggedIn && pic);
+  if (pic) $("avatar").src = pic;
+}
+
+async function onLoggedIn() {
+  try { me = await api("/me"); } catch {}
+  startBuiltInPlayer();
+  renderAccount();
+  switchTab(view.tab);
+  poll();
+}
+
+function applyAppearance() {
+  document.body.dataset.theme = settings.theme;
+  document.body.classList.toggle("no-glow", !settings.glow);
+  document.body.classList.toggle("no-frost", !settings.frosted);
+  document.body.classList.toggle("no-viz", !settings.visualizer);
+  document.body.classList.toggle("no-bgwave", !settings.bgWave);
+  for (const b of document.querySelectorAll(".theme-opt")) b.classList.toggle("active", b.dataset.theme === settings.theme);
+  Viz.setTheme(settings.theme);
+  Viz.setStyle(settings.vizStyle);
+  $("vizCard").classList.toggle("gl", Viz.usesGL());
+  for (const b of document.querySelectorAll("#vizStyles button")) b.classList.toggle("active", b.dataset.style === settings.vizStyle);
+  if (!settings.visualizer) setVizFull(false);
+  Viz.setFps(settings.fps60 ? 60 : 30);
+  Viz.configure({ background: settings.bgWave, visualizer: settings.visualizer });
+  // audio capture only runs while something on screen uses it
+  const listening = (settings.visualizer || settings.bgWave) && !document.hidden;
+  invoke("set_visualizer", { on: listening }).catch(() => {});
+}
+
+function bindSettings() {
+  const open = () => $("settings").classList.add("open");
+  const close = () => $("settings").classList.remove("open");
+  $("btnSettings").addEventListener("click", open);
+  $("btnCloseSettings").addEventListener("click", close);
+  $("settings").addEventListener("click", (e) => { if (e.target.id === "settings") close(); });
+
+  $("clientId").value = settings.clientId;
+  $("clientId").addEventListener("input", () => { settings.clientId = $("clientId").value.trim(); saveSettings(); });
+  $("btnLogin").addEventListener("click", () => (auth ? (logout(), switchTab(view.tab)) : login()));
+
+  const toggles = { optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optFps60: "fps60" };
+  for (const [id, key] of Object.entries(toggles)) {
+    $(id).checked = settings[key];
+    $(id).addEventListener("change", () => {
+      settings[key] = $(id).checked; saveSettings(); applyAppearance();
+      if (key === "closeToTray") invoke("set_close_to_tray", { on: settings.closeToTray }).catch(() => {});
+      if (key === "hideSpotify") invoke("set_hide_spotify", { on: settings.hideSpotify }).catch(() => {});
+      if (key === "builtIn") {
+        if (settings.builtIn) { sdk.failed = false; startBuiltInPlayer(); }
+        else { sdk.player?.disconnect(); sdk.player = null; sdk.deviceId = null; }
+      }
+    });
+  }
+  for (const b of document.querySelectorAll(".theme-opt")) {
+    b.addEventListener("click", () => { settings.theme = b.dataset.theme; saveSettings(); applyAppearance(); });
+  }
+  for (const b of document.querySelectorAll("#vizStyles button")) {
+    b.addEventListener("click", () => { settings.vizStyle = b.dataset.style; saveSettings(); applyAppearance(); });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (vizFull) setVizFull(false); else close();
+  });
+  if (!auth) open();
+}
+
+// ---------- wiring ----------
+function bindUI() {
+  $("btnMin").addEventListener("click", () => appWindow.minimize());
+  $("btnMax").addEventListener("click", () => appWindow.toggleMaximize());
+  $("btnClose").addEventListener("click", () => {
+    if (settings.closeToTray && !trayToastShown) {
+      // explain once where the app went
+      trayToastShown = true; store.set("trayToastShown", true);
+      toast("Md's Music is still running in the system tray");
+      setTimeout(() => appWindow.close(), 1200);
+      return;
+    }
+    appWindow.close();
+  });
+
+  $("btnPlay").addEventListener("click", togglePlay);
+  $("btnLyrics").addEventListener("click", toggleLyrics);
+  $("btnShare").addEventListener("click", shareCurrent);
+  $("btnDiag").addEventListener("click", runDiagnostics);
+  $("btnUpdate").addEventListener("click", installUpdate);
+  $("btnCheckUpdate").addEventListener("click", async () => {
+    await checkForUpdate({ manual: true });
+    if (pendingUpdate) installUpdate();
+  });
+  $("btnShuffle").addEventListener("click", toggleShuffle);
+  $("btnRepeat").addEventListener("click", cycleRepeat);
+  $("btnMini").addEventListener("click", toggleMini);
+  $("btnJam").addEventListener("click", () => switchTab("party"));
+  $("btnJoinJam").addEventListener("click", () => { if (!$("btnJoinJam").onclick) joinJam(); });
+  $("btnCloseJam").addEventListener("click", () => { closeJamModal(); finishJam(); });
+  $("jamModal").addEventListener("click", (e) => { if (e.target.id === "jamModal") { closeJamModal(); finishJam(); } });
+  $("jamLink").addEventListener("keydown", (e) => { if (e.key === "Enter") joinJam(); });
+  $("btnLike").addEventListener("click", () => toggleLike());
+  $("btnAdd").addEventListener("click", (e) => { e.stopPropagation(); openAddMenu(); });
+  // keep the queue fresh while it's on screen
+  setInterval(() => { if (!document.hidden && (view.tab === "queue" || view.tab === "party")) refreshQueueSoon(0); }, 20000);
+  $("addMenu").addEventListener("click", (e) => e.stopPropagation());
+  $("btnNewPl").addEventListener("click", createPlaylistAndAdd);
+  $("newPlName").addEventListener("keydown", (e) => { if (e.key === "Enter") createPlaylistAndAdd(); });
+  document.addEventListener("click", closeAddMenu);
+  addEventListener("focus", checkClipboard);
+  $("btnVizFull").addEventListener("click", (e) => { e.stopPropagation(); setVizFull(true); });
+  $("vizCard").addEventListener("dblclick", () => setVizFull(!vizFull));
+  $("lyricsScroll").addEventListener("wheel", () => (userScrollUntil = Date.now() + 3000), { passive: true });
+  $("btnNext").addEventListener("click", () => skip(1));
+  $("btnPrev").addEventListener("click", () => skip(-1));
+  bindSeek();
+  bindVolume();
+
+  for (const b of document.querySelectorAll(".tab")) b.addEventListener("click", () => switchTab(b.dataset.tab));
+  $("searchInput").addEventListener("input", (e) => {
+    view.query = e.target.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => runSearch(), 350);
+  });
+  $("btnBack").addEventListener("click", () => switchTab("playlists"));
+  $("btnPlayAll").addEventListener("click", () => view.playlist && play({ context_uri: view.playlist.uri }));
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT") return;
+    if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+    if (e.code === "ArrowRight" && e.ctrlKey) skip(1);
+    if (e.code === "ArrowLeft" && e.ctrlKey) skip(-1);
+  });
+  document.addEventListener("visibilitychange", applyAppearance);
+}
+
+listen("spectrum", (e) => Viz.feed(e.payload));
+// startup: apply the Spotify-window and tray settings, and handle the tray menu
+invoke("set_hide_spotify", { on: settings.hideSpotify }).catch(() => {});
+invoke("set_close_to_tray", { on: settings.closeToTray }).catch(() => {});
+let trayToastShown = store.get("trayToastShown", false);
+listen("tray-action", (e) => {
+  if (e.payload === "playpause") togglePlay();
+  if (e.payload === "next") skip(1);
+  if (e.payload === "prev") skip(-1);
+});
+addEventListener("resize", moveTabIndicator);
+bindUI();
+bindSettings();
+applyAppearance();
+renderAccount();
+renderPlayer();
+requestAnimationFrame(tickProgress);
+requestAnimationFrame(moveTabIndicator);
+invoke("app_version").then((v) => ($("appVersion").textContent = "v" + v)).catch(() => {});
+// check shortly after start, then every 6 hours
+setTimeout(() => checkForUpdate(), 8000);
+setInterval(() => checkForUpdate(), 6 * 3600 * 1000);
+if (auth) onLoggedIn(); else switchTab("search");

@@ -1,0 +1,101 @@
+//! Windows only: minimizes or fully hides the official Spotify window (taskbar + Alt+Tab).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowThreadProcessId, IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOWMINNOACTIVE,
+};
+
+unsafe fn is_spotify(hwnd: HWND) -> bool {
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid == 0 {
+        return false;
+    }
+    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+    if process.is_null() {
+        return false;
+    }
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) != 0;
+    CloseHandle(process);
+    ok && String::from_utf16_lossy(&buf[..len as usize])
+        .to_ascii_lowercase()
+        .ends_with("\\spotify.exe")
+}
+
+unsafe extern "system" fn on_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    if IsWindowVisible(hwnd) != 0 && is_spotify(hwnd) {
+        ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+        *(lparam as *mut u32) += 1;
+    }
+    1
+}
+
+/// Minimizes every visible Spotify window. Returns how many were found.
+pub fn minimize() -> u32 {
+    let mut count = 0u32;
+    unsafe {
+        EnumWindows(Some(on_window), &mut count as *mut u32 as LPARAM);
+    }
+    count
+}
+
+/// When true, Spotify's windows are kept hidden (checked every 2 seconds, since Spotify can re-show itself).
+pub static HIDE: AtomicBool = AtomicBool::new(false);
+/// Windows we hid, so exactly those can be shown again.
+static HIDDEN: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+unsafe extern "system" fn on_window_hide(hwnd: HWND, _: LPARAM) -> BOOL {
+    if IsWindowVisible(hwnd) != 0 && is_spotify(hwnd) {
+        ShowWindow(hwnd, SW_HIDE);
+        if let Ok(mut list) = HIDDEN.lock().or_else(|p| Ok::<_, ()>(p.into_inner())) {
+            if !list.contains(&(hwnd as isize)) {
+                list.push(hwnd as isize);
+            }
+        }
+    }
+    1
+}
+
+pub fn hide_all() {
+    unsafe {
+        EnumWindows(Some(on_window_hide), 0);
+    }
+}
+
+/// Brings back the windows we hid, minimized so they don't jump in front of you.
+pub fn restore_all() {
+    if let Ok(mut list) = HIDDEN.lock() {
+        for h in list.drain(..) {
+            unsafe {
+                ShowWindow(h as HWND, SW_SHOWMINNOACTIVE);
+            }
+        }
+    }
+}
+
+pub fn start_watcher() {
+    std::thread::spawn(|| loop {
+        if HIDE.load(Ordering::Relaxed) {
+            let _ = std::panic::catch_unwind(hide_all);
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    });
+}
+
+pub fn set_hidden(on: bool) {
+    HIDE.store(on, Ordering::Relaxed);
+    if on {
+        hide_all();
+    } else {
+        restore_all();
+    }
+}

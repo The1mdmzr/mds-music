@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Md's Music</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body data-theme="glass">
+  <!-- background: blurred cover art + moving waves -->
+  <div class="bg" id="bgA"></div>
+  <div class="bg" id="bgB"></div>
+  <div class="bg-shade"></div>
+  <canvas id="wave"></canvas>
+
+  <header class="titlebar" data-tauri-drag-region>
+    <span class="brand" data-tauri-drag-region>Md's Music</span>
+    <div class="win-buttons">
+      <button class="update-pill" id="btnUpdate" hidden>Update available</button>
+      <button class="icon-btn" id="btnMini" title="Mini player (always on top)"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="12" width="7" height="5" rx="1"/></svg></button>
+      <button class="icon-btn" id="btnSettings" title="Settings">
+        <svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7Zm7.4-2.5a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1l-.4-2.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6Z"/></svg>
+      </button>
+      <button class="win-btn" id="btnMin" title="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+      <button class="win-btn" id="btnMax" title="Maximize"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
+      <button class="win-btn close" id="btnClose" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel library">
+      <nav class="tabs" id="tabs">
+        <span class="tab-ind" id="tabInd"></span>
+        <button class="tab active" data-tab="search" title="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span></button>
+        <button class="tab" data-tab="playlists" title="Playlists"><svg viewBox="0 0 24 24"><path d="M4 6h12M4 11h12M4 16h7"/><circle cx="17.5" cy="17" r="2.5"/><path d="M20 17V9"/></svg><span>Playlists</span></button>
+        <button class="tab" data-tab="liked" title="Liked songs"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-9.3-8.6C1.2 8.6 2.7 5 6.2 5c2 0 3.2 1.1 3.8 2.1.6-1 1.8-2.1 3.8-2.1 3.5 0 5 3.6 3.5 6.4C17 15.6 12 20 12 20Z" transform="translate(1 0)"/></svg><span>Liked</span></button>
+        <button class="tab" data-tab="recent" title="Recently played"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>Recent</span></button>
+        <button class="tab" data-tab="queue" title="Queue"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h10"/><path d="m17 15 4 3-4 3z"/></svg><span>Queue</span></button>
+        <button class="tab" data-tab="party" title="Party (Jams)"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.3"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6M14.8 14.6c.7-.3 1.4-.4 2.2-.4 2.1 0 3.6 1.3 4 3.8"/></svg><span>Party</span></button>
+      </nav>
+      <div class="search-box" id="searchBox">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="searchInput" type="text" placeholder="Songs, artists, or paste a Spotify link" spellcheck="false" autocomplete="off" />
+      </div>
+      <div class="list-header" id="listHeader" hidden>
+        <button class="link-btn" id="btnBack">&larr; Playlists</button>
+        <span id="listTitle"></span>
+        <button class="pill" id="btnPlayAll">Play</button>
+      </div>
+      <div class="list" id="list"></div>
+      <div class="list-foot" id="listFoot">Search for a song or artist</div>
+    </section>
+
+    <section class="panel player" data-tauri-drag-region>
+      <div class="stage">
+        <div class="cover-wrap">
+          <div class="cover empty" id="coverEmpty">
+            <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </div>
+          <img class="cover art" id="coverA" alt="" />
+          <img class="cover art" id="coverB" alt="" />
+        </div>
+        <div class="viz-card" id="vizCard">
+          <canvas id="viz"></canvas>
+          <canvas id="vizGL"></canvas>
+          <button class="viz-expand" id="btnVizFull" title="Full screen (double-click)">
+            <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          </button>
+          <div class="viz-info">
+            <img id="vizInfoArt" alt="" />
+            <div><div class="vi-title" id="vizInfoTitle"></div><div class="vi-sub" id="vizInfoSub"></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="lyrics" id="lyrics" hidden>
+        <div class="lyrics-scroll" id="lyricsScroll"><div class="lyrics-lines" id="lyricsLines"></div></div>
+      </div>
+      <div class="meta" data-tauri-drag-region>
+        <div class="title" id="trackTitle">Nothing playing</div>
+        <div class="artist" id="trackArtist">&nbsp;</div>
+      </div>
+      <div class="progress">
+        <span id="timeNow">0:00</span>
+        <div class="bar" id="progressBar"><div class="fill" id="progressFill"></div><div class="knob" id="progressKnob"></div></div>
+        <span id="timeTotal">0:00</span>
+      </div>
+      <div class="controls">
+        <button class="ctrl side" id="btnShuffle" title="Shuffle"><svg viewBox="0 0 24 24"><path d="M16 4h4v4M4 20 20 4M20 16v4h-4M15 15l5 5M4 4l5 5"/></svg></button>
+        <button class="ctrl side" id="btnLike" title="Like"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-9.3-8.6C1.2 8.6 2.7 5 6.2 5c2 0 3.2 1.1 3.8 2.1.6-1 1.8-2.1 3.8-2.1 3.5 0 5 3.6 3.5 6.4C17 15.6 12 20 12 20Z" transform="translate(1 0)"/></svg></button>
+        <button class="ctrl" id="btnPrev" title="Previous"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 5 9 12l9 7V5Z"/></svg></button>
+        <button class="ctrl main" id="btnPlay" title="Play / Pause">
+          <svg class="ico-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7L8 5Z"/></svg>
+          <svg class="ico-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>
+        </button>
+        <button class="ctrl" id="btnNext" title="Next"><svg viewBox="0 0 24 24"><path d="M18 5v14M6 5l9 7-9 7V5Z"/></svg></button>
+        <div class="add-wrap">
+          <button class="ctrl side" id="btnAdd" title="Add to playlist"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+          <div class="popover" id="addMenu">
+            <div class="pop-title" id="addTitle">Add to playlist</div>
+            <div class="pop-new">
+              <input id="newPlName" type="text" placeholder="New playlist name" spellcheck="false" autocomplete="off" />
+              <button class="pill" id="btnNewPl">Create</button>
+            </div>
+            <div class="pop-list" id="addList"></div>
+          </div>
+        </div>
+        <button class="ctrl side" id="btnRepeat" title="Repeat: off"><svg viewBox="0 0 24 24"><path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4"/></svg><span class="rep-one">1</span></button>
+      </div>
+      <div class="volume">
+        <button class="mini-btn" id="btnJam" title="Join a friend's Jam"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.3"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6M14.8 14.6c.7-.3 1.4-.4 2.2-.4 2.1 0 3.6 1.3 4 3.8"/></svg></button>
+        <button class="mini-btn" id="btnShare" title="Copy song link to send to friends"><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></button>
+        <button class="mini-btn" id="btnLyrics" title="Lyrics"><svg viewBox="0 0 24 24"><path d="M4 6h11M4 11h11M4 16h7"/><circle cx="18" cy="17" r="2.5"/><path d="M20.5 17V7l-3 1"/></svg></button>
+        <svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>
+        <input type="range" id="volume" min="0" max="100" value="50" />
+        <span class="vol-pct" id="volPct">50%</span>
+      </div>
+      <div class="device" id="deviceLabel"></div>
+    </section>
+  </main>
+
+  <!-- settings -->
+  <div class="modal-backdrop" id="settings">
+    <div class="modal panel">
+      <div class="modal-head">
+        <h2>Settings</h2>
+        <button class="icon-btn" id="btnCloseSettings" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+      </div>
+
+      <h3>Account</h3>
+      <div class="card">
+        <div class="account-row">
+          <img id="avatar" class="avatar" alt="" hidden />
+          <div class="account-text">
+            <div id="accountName">Not logged in</div>
+            <div class="sub" id="accountSub">Add your Client ID, then log in</div>
+          </div>
+          <button class="pill" id="btnLogin">Log in</button>
+        </div>
+      </div>
+      <button class="pill" id="btnDiag" style="margin-top:8px">Check connection</button>
+      <div class="diag" id="diagOut" hidden></div>
+      <label class="field">
+        <span>Spotify Client ID</span>
+        <input id="clientId" type="text" spellcheck="false" autocomplete="off" placeholder="Paste from developer.spotify.com/dashboard" />
+      </label>
+      <p class="hint">Redirect URI in your Spotify app: <code>http://127.0.0.1:8888/callback</code></p>
+
+      <h3>Updates</h3>
+      <div class="card row-between"><span>Version <b id="appVersion">…</b> <span class="sub" id="updateStatus"></span></span><button class="pill" id="btnCheckUpdate">Check for updates</button></div>
+      <label class="toggle"><div><b>Install updates automatically</b><span>New versions install on their own when the app starts (signed, from the official release only)</span></div><input type="checkbox" id="optAutoUpdate" /></label>
+
+      <h3>Theme</h3>
+      <div class="themes" id="themes">
+        <button class="theme-opt" data-theme="glass"><span class="sw sw-glass"></span>Glass</button>
+        <button class="theme-opt" data-theme="xmb"><span class="sw sw-xmb"></span>PS3</button>
+        <button class="theme-opt" data-theme="midnight"><span class="sw sw-midnight"></span>Midnight</button>
+        <button class="theme-opt" data-theme="frost"><span class="sw sw-frost"></span>Frost</button>
+      </div>
+
+      <h3>Visualizer style</h3>
+      <div class="seg" id="vizStyles">
+        <button data-style="valley">Valley</button>
+        <button data-style="aurora">Aurora</button>
+        <button data-style="ribbon">Ribbon</button>
+      </div>
+
+      <h3>Playback</h3>
+      <label class="toggle"><div><b>Play inside Md's Music (experimental)</b><span>Spotify's copy protection usually blocks this outside a browser. Turns itself off if songs skip</span></div><input type="checkbox" id="optBuiltIn" /></label>
+      <label class="toggle"><div><b>Open copied Spotify links</b><span>When you copy a link a friend sent, offer to play it here</span></div><input type="checkbox" id="optClipboard" /></label>
+      <label class="toggle"><div><b>Close to system tray</b><span>The close button keeps Md's Music running in the tray (bottom-right, by the clock). Right-click the tray icon to quit</span></div><input type="checkbox" id="optTray" /></label>
+      <label class="toggle"><div><b>Hide the Spotify app</b><span>Removes Spotify from the taskbar and Alt+Tab while it plays in the background. Turn off, or close Md's Music, to get it back</span></div><input type="checkbox" id="optHideSpotify" /></label>
+      <label class="toggle"><div><b>Open Spotify when needed</b><span>Starts Spotify minimized if nothing is available to play on</span></div><input type="checkbox" id="optOpenSpotify" /></label>
+
+      <h3>Appearance</h3>
+      <label class="toggle"><div><b>Visualizer</b><span>Ribbon next to the cover, reacts to your PC's audio</span></div><input type="checkbox" id="optVisualizer" /></label>
+      <label class="toggle"><div><b>Moving background</b><span>Flowing waves behind everything</span></div><input type="checkbox" id="optBgWave" /></label>
+      <label class="toggle"><div><b>Cover glow</b><span>Blur the cover art into the background</span></div><input type="checkbox" id="optGlow" /></label>
+      <label class="toggle"><div><b>Frosted panels</b><span>Turn off to save GPU</span></div><input type="checkbox" id="optFrosted" /></label>
+      <label class="toggle"><div><b>60 fps animation</b><span>Off = 30 fps, lighter on the GPU</span></div><input type="checkbox" id="optFps60" /></label>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="jamModal">
+    <div class="modal panel jam-modal">
+      <div class="modal-head">
+        <h2>Join a Jam</h2>
+        <button class="icon-btn" id="btnCloseJam" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+      </div>
+      <p class="hint">Paste the Jam link your friend sent. Spotify pops up for a moment so you can press <b>Join</b>, then it hides again and Md's Music shows the Jam.</p>
+      <label class="field"><span>Jam link</span><input id="jamLink" type="text" spellcheck="false" autocomplete="off" placeholder="https://open.spotify.com/socialsession/..." /></label>
+      <div class="jam-steps" id="jamSteps" hidden>
+        <div><b>1</b> Spotify is opening the Jam</div>
+        <div><b>2</b> Press <b>Join</b> in Spotify</div>
+        <div><b>3</b> Come back here, the Jam plays through Md's Music</div>
+      </div>
+      <div class="jam-actions"><button class="pill" id="btnJoinJam">Join Jam</button></div>
+    </div>
+  </div>
+
+  <div class="ctx-menu" id="ctxMenu"></div>
+  <div class="toast" id="toast"></div>
+
+  <script src="gl.js"></script>
+  <script src="wave.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
