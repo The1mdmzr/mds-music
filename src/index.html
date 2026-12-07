@@ -68,6 +68,7 @@
             <svg class="ico-max" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
             <svg class="ico-min" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
           </button>
+          <div class="viz-lyrics" id="vizLyrics" hidden><div class="vl-cur" id="vlCur"></div><div class="vl-next" id="vlNext"></div></div>
           <div class="viz-info">
             <img id="vizInfoArt" alt="" />
             <div><div class="vi-title" id="vizInfoTitle"></div><div class="vi-sub" id="vizInfoSub"></div></div>
@@ -116,7 +117,10 @@
         <input type="range" id="volume" min="0" max="100" value="50" />
         <span class="vol-pct" id="volPct">50%</span>
       </div>
-      <div class="device" id="deviceLabel"></div>
+      <div class="dev-wrap">
+        <button class="device" id="deviceLabel" title="Switch device"></button>
+        <div class="popover dev-menu" id="deviceMenu"></div>
+      </div>
       <div class="credit">Music and info from Spotify · <button class="link-btn" id="btnOpenInSpotify">Open in Spotify</button></div>
     </section>
   </main>
@@ -132,6 +136,7 @@
           <button data-sec="appearance"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.9 1.2-1.8-.5-1-.1-2.2 1.1-2.2H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/></svg>Appearance</button>
           <button data-sec="visualizer"><svg viewBox="0 0 24 24"><path d="M3 12h2l2-6 3 12 3-9 2 5 2-2h4"/></svg>Visualizer</button>
           <button data-sec="playback"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7L8 5Z"/></svg>Playback</button>
+          <button data-sec="stream"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>Stream</button>
           <button data-sec="updates"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v4h-4"/></svg>Updates</button>
           <button data-sec="backup"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Backup</button>
         </nav>
@@ -186,6 +191,11 @@
               <button class="theme-opt" data-theme="album"><span class="sw sw-album"></span>Album</button>
             </div>
           </div>
+          <label class="set-item toggle" data-k="song popup notification record corner"><div><b>Song popup</b><span>A spinning record with the song name shows in the corner when the song changes</span></div><input type="checkbox" id="optSongPopup" /></label>
+          <div class="set-item set-row" data-k="mini player style">
+            <div><b>Mini player style</b><span>How the always-on-top mini player looks</span></div>
+            <div class="seg small" id="miniStyle"><button data-v="full">Full</button><button data-v="bar">Bar</button><button data-v="square">Square</button></div>
+          </div>
           <label class="set-item toggle" data-k="beat glow album art pulse"><div><b>Beat glow on album art</b><span>The cover glows and pulses with the music</span></div><input type="checkbox" id="optBeatGlow" /></label>
           <label class="set-item toggle" data-k="moving background waves"><div><b>Moving background</b><span>Flowing waves behind everything</span></div><input type="checkbox" id="optBgWave" /></label>
           <details class="more"><summary>More options</summary>
@@ -206,6 +216,7 @@
         <section class="set-sec" data-sec="visualizer">
           <div class="sec-head"><h3>Visualizer</h3><button class="link-btn sec-reset" data-reset="visualizer">Reset to default</button></div>
           <label class="set-item toggle" data-k="visualizer show"><div><b>Show visualizer</b><span>Next to the album art. Full screen button is in its bottom-right corner</span></div><input type="checkbox" id="optVisualizer" /></label>
+          <label class="set-item toggle" data-k="lyrics full screen karaoke"><div><b>Lyrics in full screen</b><span>Big synced lyrics over the full-screen visualizer</span></div><input type="checkbox" id="optFullLyrics" /></label>
           <div class="set-item" data-k="visualizer style">
             <div class="set-label">Style</div>
             <div class="viz-grid three" id="vizStyles">
@@ -258,6 +269,20 @@
           <label class="set-item toggle" data-k="play inside built in experimental"><div><b>Play inside Sonquell (experimental)</b><span>Spotify's copy protection usually blocks this. Turns itself off if songs skip</span></div><input type="checkbox" id="optBuiltIn" /></label>
                   </details>
 </section>
+
+        <section class="set-sec" data-sec="stream">
+          <div class="sec-head"><h3>Stream</h3></div>
+          <label class="set-item toggle" data-k="stream overlay obs tiktok live now playing"><div><b>Now playing overlay</b><span>Shows the cover, song, length and visualizer on your stream</span></div><input type="checkbox" id="optOverlay" /></label>
+          <div class="set-item" id="overlayBox" data-k="overlay link obs tiktok">
+            <div class="invite"><span>http://127.0.0.1:8899/overlay</span><button class="pill" id="btnCopyOverlay">Copy</button></div>
+            <div class="steps">
+              <div><b>OBS:</b> Sources + &gt; Browser &gt; paste the link. Width 560, Height 160.</div>
+              <div><b>TikTok LIVE Studio:</b> Add Source &gt; Link &gt; paste the link.</div>
+              <div>Add <code>?bg=0</code> to the end of the link for no background card.</div>
+            </div>
+            <button class="link-btn" id="btnPreviewOverlay">Preview in browser</button>
+          </div>
+        </section>
 
         <section class="set-sec" data-sec="updates">
           <div class="sec-head"><h3>Updates</h3></div>

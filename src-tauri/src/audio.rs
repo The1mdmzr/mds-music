@@ -16,6 +16,11 @@ pub static SPOTIFY_ONLY: AtomicBool = AtomicBool::new(true);
 /// 0 = all PC audio, 1 = Spotify only, 2 = Spotify only wanted but not available (fell back)
 static SOURCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
+/// Capture runs while the app shows a visualizer, or while the stream overlay is on screen.
+fn active() -> bool {
+    ENABLED.load(Ordering::Relaxed) || crate::overlay::recently_polled()
+}
+
 pub fn status() -> &'static str {
     match SOURCE.load(Ordering::Relaxed) {
         1 => "spotify",
@@ -100,7 +105,7 @@ pub fn start(app: AppHandle) {
 fn capture_loop(ring: Arc<Mutex<Ring>>) {
     let mut app_failed_at: Option<Instant> = None;
     loop {
-        if !ENABLED.load(Ordering::Relaxed) {
+        if !active() {
             std::thread::sleep(Duration::from_millis(300));
             continue;
         }
@@ -121,7 +126,7 @@ fn capture_loop(ring: Arc<Mutex<Ring>>) {
                         .and_then(|d| d.name().ok());
                     if current.as_deref() != Some(name.as_str())
                         || STREAM_FAILED.load(Ordering::Relaxed)
-                        || !ENABLED.load(Ordering::Relaxed)
+                        || !active()
                         || (app_failed_at.map_or(true, |t| t.elapsed() > Duration::from_secs(60)) && spotify_mode_ready())
                     {
                         break;
@@ -221,7 +226,7 @@ fn app_loopback(pid: u32, ring: &Arc<Mutex<Ring>>) -> Result<(), wasapi::WasapiE
     let mut samples: Vec<f32> = Vec::new();
     let mut checked = Instant::now();
     let result = loop {
-        if !ENABLED.load(Ordering::Relaxed) || !SPOTIFY_ONLY.load(Ordering::Relaxed) {
+        if !active() || !SPOTIFY_ONLY.load(Ordering::Relaxed) {
             break Ok(());
         }
         if checked.elapsed() > Duration::from_secs(3) {
@@ -328,7 +333,7 @@ fn analyze_loop(app: AppHandle, ring: Arc<Mutex<Ring>>) {
 
     loop {
         let frame_start = Instant::now();
-        if !ENABLED.load(Ordering::Relaxed) {
+        if !active() {
             std::thread::sleep(Duration::from_millis(150));
             continue;
         }
@@ -344,6 +349,10 @@ fn analyze_loop(app: AppHandle, ring: Arc<Mutex<Ring>>) {
 
         if stale {
             if !was_silent {
+                if let Ok(mut b) = crate::overlay::BANDS.lock() {
+                    b.clear();
+                    b.resize(BANDS, 0.0);
+                }
                 let _ = app.emit(
                     "spectrum",
                     Spectrum { bands: vec![0.0; BANDS], bass: 0.0, mid: 0.0, high: 0.0, level: 0.0, kick: 0.0, snare: 0.0, hat: 0.0 },
@@ -403,6 +412,9 @@ fn analyze_loop(app: AppHandle, ring: Arc<Mutex<Ring>>) {
         }
         let avg = |(sum, n): (f32, i32)| if n > 0 { sum / n as f32 } else { 0.0 };
 
+        if let Ok(mut b) = crate::overlay::BANDS.lock() {
+            b.clone_from(&bands);
+        }
         let _ = app.emit(
             "spectrum",
             Spectrum { bands, bass: avg(bass), mid: avg(mid), high: avg(high), level: (level * 3.0).min(1.0), kick, snare, hat },

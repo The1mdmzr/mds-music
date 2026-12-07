@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod overlay;
 #[cfg(windows)]
 mod spotify_window;
 
@@ -22,6 +23,84 @@ fn show_main(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+}
+
+#[tauri::command]
+fn set_overlay(on: bool) -> u16 {
+    overlay::ON.store(on, Ordering::Relaxed);
+    overlay::PORT
+}
+
+#[tauri::command]
+fn overlay_track(json: String) {
+    // only accept real JSON so the overlay page never gets anything odd
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) {
+        overlay::set_track(v.to_string());
+    }
+}
+
+#[tauri::command]
+fn overlay_active() -> bool {
+    overlay::recently_polled()
+}
+
+static POPUP_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// "Now playing" card in the bottom-right corner. Never takes focus, can't be clicked,
+/// and closes itself after a few seconds.
+#[tauri::command(async)]
+fn show_popup(app: AppHandle, json: String) -> Result<(), String> {
+    let data: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+    for (label, w) in app.webview_windows() {
+        if label.starts_with("popup") {
+            let _ = w.close();
+        }
+    }
+    let (w, h) = (400.0, 120.0);
+    let mon = app.primary_monitor().ok().flatten().ok_or("no monitor")?;
+    let scale = mon.scale_factor();
+    let (mx, my) = (mon.position().x as f64 / scale, mon.position().y as f64 / scale);
+    let (mw, mh) = (mon.size().width as f64 / scale, mon.size().height as f64 / scale);
+    let label = format!("popup{}", POPUP_COUNT.fetch_add(1, Ordering::Relaxed));
+    let win = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("popup.html".into()))
+        .title("Sonquell")
+        .initialization_script(&format!("window.__POPUP__ = {};", data))
+        .inner_size(w, h)
+        .position(mx + mw - w - 12.0, my + mh - h - 60.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = win.set_ignore_cursor_events(true);
+    show_no_activate(&win);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(6500));
+        let _ = win.close();
+    });
+    Ok(())
+}
+
+#[cfg(windows)]
+fn show_no_activate(w: &tauri::WebviewWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+    match w.hwnd() {
+        Ok(h) => unsafe {
+            ShowWindow(h.0 as _, SW_SHOWNOACTIVATE);
+        },
+        Err(_) => {
+            let _ = w.show();
+        }
+    }
+}
+#[cfg(not(windows))]
+fn show_no_activate(w: &tauri::WebviewWindow) {
+    let _ = w.show();
 }
 
 #[tauri::command]
@@ -145,6 +224,7 @@ fn open_spotify_link(url: String) -> Result<(), String> {
         || url.starts_with("https://spotify.link/")
         || url.starts_with("https://developer.spotify.com/")
         || url == "https://www.spotify.com/account/apps/"
+        || url == "http://127.0.0.1:8899/overlay"
         || url.starts_with("https://github.com/The1mdmzr/mds-music");
     if !ok || url.chars().any(|c| c.is_whitespace() || c == '"') {
         return Err("That isn't a Spotify link".into());
@@ -430,6 +510,7 @@ fn main() {
                 }
             }
             audio::start(app.handle().clone());
+            overlay::start();
             #[cfg(windows)]
             spotify_window::start_watcher();
 
@@ -465,13 +546,13 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
+                if window.label() == "main" && CLOSE_TO_TRAY.load(Ordering::Relaxed) {
                     api.prevent_close();
                     let _ = window.hide(); // hidden windows leave the taskbar and Alt+Tab
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, set_overlay, overlay_track, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
         .build(tauri::generate_context!())
         .expect("error while running Sonquell")
         .run(|_app, event| {

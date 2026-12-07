@@ -37,6 +37,13 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.0": [
+    "Stream overlay for OBS and TikTok LIVE Studio: cover, song, length and visualizer (Settings > Stream)",
+    "Song popup: a spinning record with the song name shows in the corner when the song changes",
+    "Device switcher: click \"Playing on…\" under the player to move music to your phone, Xbox or speaker",
+    "Synced lyrics over the full-screen visualizer",
+    "Mini player styles: Full, Bar or Square (Settings > Appearance)",
+  ],
   "0.4.3": [
     "Shows that music and info come from Spotify, with an Open in Spotify link",
     "Open in Spotify added to the right-click menu",
@@ -114,7 +121,8 @@ const SHARED_CLIENT_ID = "e00e1e4f136e47569601afd3c9d04cde"; // Md's own app (5 
 const DOWNLOAD_URL = "https://github.com/The1mdmzr/mds-music/releases/latest";
 const settings = Object.assign(
   { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true, freeMode: false,
-    beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false },
+    beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false,
+    overlay: false, songPopup: true, fullLyrics: true, miniStyle: "full" },
   store.get("settings", {})
 );
 if ((settings.v || 0) < 2) { settings.builtIn = false; settings.v = 2; }
@@ -123,8 +131,8 @@ if (["toxic", "ember", "ocean", "mono"].includes(settings.vizColors)) settings.v
 const saveSettings = () => store.set("settings", settings);
 // Which settings each section's "Reset to default" puts back.
 const SECTION_DEFAULTS = {
-  appearance: { theme: "glass", beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", bgWave: true, glow: true, frosted: true },
-  visualizer: { visualizer: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fps60: true, pauseBg: false },
+  appearance: { theme: "glass", songPopup: true, miniStyle: "full", beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", bgWave: true, glow: true, frosted: true },
+  visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fps60: true, pauseBg: false },
   playback: { freeMode: false, hideSpotify: true, openSpotify: true, closeToTray: true, clipboard: true, builtIn: false },
 };
 const hexToRgb = (h) => { const n = parseInt(String(h).replace("#", ""), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
@@ -639,8 +647,9 @@ async function poll() {
     }
   } catch {}
   renderPlayer();
+  pushOverlay();
   // ~3s while playing (the progress bar fills the gaps itself), slower when idle or hidden
-  let delay = document.hidden ? 15000 : player.playing ? 3000 : 6000;
+  let delay = document.hidden && !overlayLive ? 15000 : player.playing ? 3000 : 6000;
   if (Date.now() < rateLimitedUntil) delay = Math.max(delay, rateLimitedUntil - Date.now() + 500);
   clearTimeout(pollTimer);
   pollTimer = setTimeout(poll, delay);
@@ -687,10 +696,78 @@ function setTrack(item) {
   $("vizInfoTitle").textContent = item.name;
   $("vizInfoSub").textContent = `${artistsOf(item)}${item.album?.name ? " / " + item.album.name : ""}`;
   if (lyricsOpen) showLyrics();
+  if (vizFull && settings.fullLyrics) loadFullLyrics();
+  songPopup(item);
   renderLike();
   refreshLike(item);
   markCurrent();
   if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(900);
+}
+
+// ---------- device switcher ----------
+const DEVICE_ICONS = {
+  Computer: '<path d="M4 5h16v10H4zM9 19h6M12 15v4"/>',
+  Smartphone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
+  Speaker: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3"/><circle cx="12" cy="7.5" r="1"/>',
+  TV: '<rect x="3" y="5" width="18" height="12" rx="1"/><path d="M8 20h8"/>',
+  GameConsole: '<path d="M7 9h10a4 4 0 0 1 4 4v1a3 3 0 0 1-5.4 1.8L14 14h-4l-1.6 1.8A3 3 0 0 1 3 14v-1a4 4 0 0 1 4-4Z"/><path d="M8 11v3M6.5 12.5h3"/>',
+};
+async function openDevices(ev) {
+  ev.stopPropagation();
+  const menu = $("deviceMenu");
+  if (menu.classList.contains("open")) return menu.classList.remove("open");
+  if (settings.freeMode) return needsPremium("Switching devices");
+  menu.replaceChildren(Object.assign(document.createElement("div"), { className: "pop-title", textContent: "Play on" }));
+  menu.classList.add("open");
+  let list = [];
+  try { list = (await api("/me/player/devices"))?.devices || []; } catch (e) { toast(e.message); }
+  if (!list.length) {
+    menu.append(Object.assign(document.createElement("div"), { className: "dev-empty", textContent: "No devices found. Open Spotify on your phone, Xbox or speaker first" }));
+    return;
+  }
+  for (const d of list) {
+    const b = document.createElement("button");
+    b.className = "dev-row" + (d.is_active ? " active" : "");
+    b.innerHTML = `<svg viewBox="0 0 24 24">${DEVICE_ICONS[d.type] || DEVICE_ICONS.Speaker}</svg><span></span>`;
+    b.querySelector("span").textContent = d.name;
+    if (d.is_restricted) b.disabled = true;
+    b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      menu.classList.remove("open");
+      try {
+        await api("/me/player", { method: "PUT", body: { device_ids: [d.id], play: player.playing } });
+        player.deviceId = d.id; player.deviceName = d.name; renderPlayer();
+        toast(`Playing on ${d.name}`);
+        setTimeout(poll, 1200);
+      } catch (err) { toast(err.message); }
+    });
+    menu.append(b);
+  }
+}
+document.addEventListener("click", () => $("deviceMenu")?.classList.remove("open"));
+
+// ---------- stream overlay + song popup ----------
+let lastAccent = [190, 120, 255], overlayLive = false, popupReady = false;
+function pushOverlay() {
+  if (!settings.overlay) return;
+  const it = player.item;
+  const data = it ? {
+    uri: it.uri, title: it.name, artist: artistsOf(it), art: bestImage(it.album?.images, 300),
+    progress: Math.round(currentProgress()), duration: player.duration, playing: player.playing,
+    accent: settings.accentMode === "custom" ? hexToRgb(settings.accentColor) : lastAccent.map(Math.round),
+  } : null;
+  invoke("overlay_track", { json: JSON.stringify(data) }).catch(() => {});
+}
+setInterval(async () => {
+  if (!settings.overlay) { overlayLive = false; return; }
+  overlayLive = await invoke("overlay_active").catch(() => false);
+}, 4000);
+function songPopup(item) {
+  // skip the song that's already on when the app opens, and when you're looking at Sonquell
+  if (!popupReady) { popupReady = true; return; }
+  if (!settings.songPopup || (appFocused && !document.hidden)) return;
+  const data = { title: item.name, artist: artistsOf(item), art: bestImage(item.album?.images, 64) };
+  invoke("show_popup", { json: JSON.stringify(data) }).catch(() => {});
 }
 
 // Average colour of the cover, used for the wave and accent colour.
@@ -715,7 +792,9 @@ function tintFrom(url) {
       const peak = Math.max(...col, 1);
       col = col.map((v) => Math.round(Math.min(255, (v / peak) * 235))); // brighten
       Viz.setColor(col);
+      lastAccent = col;
       document.documentElement.style.setProperty("--accent", `rgb(${col.join(",")})`);
+      pushOverlay();
     } catch {}
   };
   img.src = url;
@@ -761,7 +840,7 @@ function renderPlayer() {
   renderModes();
   $("btnPlay").classList.toggle("playing", player.playing);
   if (!volumeDragging) setVolumeUI(player.volume);
-  $("deviceLabel").textContent = player.deviceName ? `Playing on ${player.deviceName}` : "";
+  $("deviceLabel").textContent = player.deviceName ? `Playing on ${player.deviceName}` : "Choose a device";
   if (!player.item) {
     swapText($("trackTitle"), "Nothing playing");
     $("trackArtist").textContent = "\u00a0";
@@ -788,6 +867,7 @@ function tickProgress() {
     if (now !== lastNow) $("timeNow").textContent = lastNow = now;
     if (total !== lastTotal) $("timeTotal").textContent = lastTotal = total;
     if (lyricsOpen) syncLyrics(pos);
+    if (vizFull && settings.fullLyrics) syncFullLyrics(pos);
   }
   requestAnimationFrame(tickProgress);
 }
@@ -1027,7 +1107,33 @@ async function setVizFull(on) {
   // frosted panels trap fixed elements, so the card moves to <body> while full screen
   if (on) document.body.append(card); else document.querySelector(".stage").append(card);
   card.classList.toggle("full", on);
+  $("vizLyrics").hidden = !(on && settings.fullLyrics);
+  if (on && settings.fullLyrics) loadFullLyrics();
   try { await appWindow.setFullscreen(on); } catch {}
+}
+
+// Big synced lyrics over the full-screen visualizer.
+let fullLyr = { uri: null, lines: [], i: -2 };
+async function loadFullLyrics() {
+  const item = player.item;
+  fullLyr = { uri: item?.uri || null, lines: [], i: -2 };
+  $("vlCur").textContent = ""; $("vlNext").textContent = "";
+  if (!item) return;
+  const res = await fetchLyrics(item).catch(() => null);
+  if (fullLyr.uri !== item.uri) return;
+  fullLyr.lines = res?.synced || [];
+}
+function syncFullLyrics(pos) {
+  const L = fullLyr.lines;
+  if (!L.length) return;
+  let i = -1;
+  for (let k = 0; k < L.length && L[k].t <= pos + 250; k++) i = k;
+  if (i === fullLyr.i) return;
+  fullLyr.i = i;
+  const cur = i >= 0 ? L[i].text : "", next = L[i + 1]?.text || "";
+  $("vlCur").textContent = cur;
+  $("vlNext").textContent = next;
+  $("vlCur").animate([{ opacity: 0, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }], { duration: 500, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
 }
 
 // ---------- recent searches ----------
@@ -1438,6 +1544,18 @@ function renderParty() {
 
 // ---------- mini player ----------
 let mini = null; // saved window size/position while in mini mode
+const MINI_SIZES = { full: { w: 460, h: 150, min: [360, 130] }, bar: { w: 400, h: 64, min: [300, 56] }, square: { w: 240, h: 240, min: [170, 170] } };
+function applyMiniClass() {
+  document.body.classList.toggle("mini-bar", settings.miniStyle === "bar");
+  document.body.classList.toggle("mini-square", settings.miniStyle === "square");
+}
+async function resizeMini() {
+  if (!mini) return;
+  const { LogicalSize } = window.__TAURI__.dpi;
+  applyMiniClass();
+  const sz = MINI_SIZES[settings.miniStyle] || MINI_SIZES.full;
+  try { await appWindow.setMinSize(new LogicalSize(sz.min[0], sz.min[1])); await appWindow.setSize(new LogicalSize(sz.w, sz.h)); } catch {}
+}
 async function toggleMini() {
   const { LogicalSize, PhysicalSize, PhysicalPosition } = window.__TAURI__.dpi;
   try {
@@ -1445,8 +1563,10 @@ async function toggleMini() {
       if (await appWindow.isMaximized()) await appWindow.unmaximize();
       mini = { size: await appWindow.innerSize(), pos: await appWindow.outerPosition() };
       document.body.classList.add("mini");
-      await appWindow.setMinSize(new LogicalSize(360, 130));
-      await appWindow.setSize(new LogicalSize(460, 150));
+      applyMiniClass();
+      const sz = MINI_SIZES[settings.miniStyle] || MINI_SIZES.full;
+      await appWindow.setMinSize(new LogicalSize(sz.min[0], sz.min[1]));
+      await appWindow.setSize(new LogicalSize(sz.w, sz.h));
       await invoke("set_pinned", { on: true });
       const savedPos = store.get("miniPos", null);
       if (savedPos) {
@@ -1455,7 +1575,8 @@ async function toggleMini() {
         const mon = await window.__TAURI__.window.currentMonitor();
         if (mon) {
           const scale = mon.scaleFactor || 1;
-          const w = 460 * scale, h = 150 * scale, margin = 24 * scale;
+          const sz2 = MINI_SIZES[settings.miniStyle] || MINI_SIZES.full;
+          const w = sz2.w * scale, h = sz2.h * scale, margin = 24 * scale;
           const area = mon.workArea || { position: mon.position, size: mon.size };
           await appWindow.setPosition(new PhysicalPosition(
             Math.round(area.position.x + area.size.width - w - margin),
@@ -1472,7 +1593,7 @@ async function toggleMini() {
       await appWindow.setMinSize(new LogicalSize(780, 500));
       await appWindow.setSize(new PhysicalSize(saved.size.width, saved.size.height));
       await appWindow.setPosition(new PhysicalPosition(saved.pos.x, saved.pos.y));
-      document.body.classList.remove("mini");
+      document.body.classList.remove("mini", "mini-bar", "mini-square");
     }
   } catch (e) {
     toast("Mini player: " + (e?.message || e));
@@ -1741,6 +1862,7 @@ function applyAppearance() {
   Viz.setPaused(paused);
   Viz.configure({ background: settings.bgWave, visualizer: settings.visualizer });
   invoke("set_audio_source", { spotifyOnly: settings.audioSource === "spotify" }).catch(() => {});
+  invoke("set_overlay", { on: !!settings.overlay }).catch(() => {});
   // audio capture only runs while something on screen uses it
   const listening = (settings.visualizer || settings.bgWave || settings.beatGlow) && !document.hidden && !paused;
   invoke("set_visualizer", { on: listening }).catch(() => {});
@@ -1762,11 +1884,15 @@ function syncSettingsUI() {
   $("optGain").value = settings.gain; $("optGainVal").textContent = `${settings.gain}%`;
   fillRange($("optBlur")); fillRange($("optGain"));
   $("clientId").value = settings.clientId;
+  seg("miniStyle", settings.miniStyle);
+  $("overlayBox").hidden = !settings.overlay;
 }
-const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg" });
+const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optOverlay: "overlay", optSongPopup: "songPopup", optFullLyrics: "fullLyrics" });
 
 // Applies side effects for settings that talk to the Rust side.
 function applySystemSettings(changed) {
+  if (changed.includes("overlay")) { invoke("set_overlay", { on: settings.overlay }).catch(() => {}); setTimeout(pushOverlay, 300); }
+  if (changed.includes("miniStyle")) resizeMini();
   if (changed.includes("closeToTray")) invoke("set_close_to_tray", { on: settings.closeToTray }).catch(() => {});
   if (changed.includes("hideSpotify")) invoke("set_hide_spotify", { on: settings.hideSpotify }).catch(() => {});
   if (changed.includes("builtIn")) {
@@ -1852,6 +1978,10 @@ function bindSettings() {
   for (const b of document.querySelectorAll("#vizColors button")) b.addEventListener("click", () => updateSetting("vizColors", b.dataset.pal));
   for (const b of $("accentMode").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("accentMode", b.dataset.v));
   for (const b of $("audioSource").querySelectorAll("button")) b.addEventListener("click", () => { updateSetting("audioSource", b.dataset.v); setTimeout(showAudioStatus, 2500); });
+  for (const b of $("miniStyle").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("miniStyle", b.dataset.v));
+  $("btnCopyOverlay").addEventListener("click", () => copyText("http://127.0.0.1:8899/overlay", "Overlay link copied"));
+  $("btnPreviewOverlay").addEventListener("click", () => invoke("open_spotify_link", { url: "http://127.0.0.1:8899/overlay" }).catch((e) => toast(String(e))));
+  $("deviceLabel").addEventListener("click", openDevices);
   for (const b of $("fpsMode").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("fps60", b.dataset.v === "60"));
   $("accentColor").addEventListener("input", () => updateSetting("accentColor", $("accentColor").value));
   $("vizCustom").addEventListener("input", () => updateSetting("vizCustom", $("vizCustom").value));
