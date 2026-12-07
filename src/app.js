@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.3.8": [
+    "Fixed: adding to the queue in a friend's Jam now opens the song in Spotify so you can add it there",
+    "Free accounts can add to the queue the same way",
+  ],
   "0.3.7": [
     "New Sonquell logo",
     "If you still have the old \"Mds Music\" app, uninstall it in Settings > Apps",
@@ -1193,13 +1197,26 @@ async function copyText(text, msg) {
 // ---------- queue ----------
 let queueData = null, queueTimer = null;
 async function addToQueue(track) {
-  if (settings.freeMode) return needsPremium("Adding to the queue");
+  if (!settings.freeMode) {
+    try {
+      // No device_id first: lets Spotify put it in whatever session is playing (your own or a Jam you host)
+      try { await api("/me/player/queue", { method: "POST", query: { uri: track.uri } }); }
+      catch { await api("/me/player/queue", { method: "POST", query: { uri: track.uri, device_id: await ensureDevice() } }); }
+      toast(`Added "${track.name}" to the queue`);
+      if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(600);
+      return;
+    } catch {}
+  }
+  // Spotify only lets its own app add songs to a Jam you joined (and needs it on Free), so hand off to Spotify
+  clearTimeout(freeRehide);
+  await invoke("set_hide_spotify", { on: false }).catch(() => {});
   try {
-    const id = await ensureDevice();
-    await api("/me/player/queue", { method: "POST", query: { uri: track.uri, device_id: id } });
-    toast(`Added "${track.name}" to the queue`);
-    if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(600);
-  } catch (e) { toast(e.message); }
+    await invoke("open_spotify_link", { url: track.uri });
+    setTimeout(() => invoke("show_spotify").catch(() => {}), 1200);
+  } catch (e) { return toast(String(e)); }
+  toast(`Opened "${track.name}" in Spotify: right-click it > Add to queue`);
+  freeRehide = setTimeout(() => { if (settings.hideSpotify) invoke("set_hide_spotify", { on: true }).catch(() => {}); }, 30000);
+  if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(15000);
 }
 
 async function fetchQueue() {
