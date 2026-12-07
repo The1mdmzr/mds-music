@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.2": [
+    "TikTok LIVE Studio overlay link (https) in Settings > Stream",
+  ],
   "0.5.1": [
     "Customize the stream overlay in Settings > Stream: Card, Pill or Tall layout, bars or wave visualizer, colors, size, spinning record cover, and show or hide each part",
     "Overlay changes show up on stream right away",
@@ -2005,6 +2008,7 @@ function bindSettings() {
   pushOverlayStyle();
   for (const b of $("miniStyle").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("miniStyle", b.dataset.v));
   $("btnCopyOverlay").addEventListener("click", () => copyText("http://127.0.0.1:8899/overlay", "Overlay link copied"));
+  $("btnCopyOverlayTT").addEventListener("click", () => copyText("https://the1mdmzr.github.io/mds-music/overlay/", "TikTok overlay link copied"));
   $("btnPreviewOverlay").addEventListener("click", () => invoke("open_spotify_link", { url: "http://127.0.0.1:8899/overlay" }).catch((e) => toast(String(e))));
   $("deviceLabel").addEventListener("click", openDevices);
   for (const b of $("fpsMode").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("fps60", b.dataset.v === "60"));

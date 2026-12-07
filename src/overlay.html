@@ -77,6 +77,9 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+// Served by Sonquell itself (OBS), or from the https copy on GitHub Pages (TikTok LIVE Studio),
+// which reads the same data from Sonquell on this PC.
+const STATE_URL = location.protocol === "https:" ? "http://127.0.0.1:8899/state" : "/state";
 const fmt = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 let track = null, base = 0, baseAt = 0, uri = "", target = [], shown = [], fails = 0, lastStyle = "";
 let style = { layout: "card", viz: "bars", art: true, artist: true, bar: true, bg: params.get("bg") !== "0", spin: false, color: null, scale: 100 };
@@ -105,7 +108,7 @@ function setAccent() {
 
 async function pull() {
   try {
-    const r = await fetch("/state", { cache: "no-store" });
+    const r = await fetch(STATE_URL, { cache: "no-store" });
     const j = await r.json();
     fails = 0;
     target = j.bands || [];

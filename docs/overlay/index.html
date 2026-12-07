@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Sonquell overlay</title>
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; font-family: "Segoe UI", system-ui, sans-serif; }
+  #wrap { position: absolute; left: 10px; top: 10px; transform-origin: top left; }
+  .card {
+    --accent: 190, 120, 255;
+    position: relative; box-sizing: border-box; overflow: hidden; color: #fff;
+    display: flex; align-items: center; gap: 18px;
+    width: 540px; height: 140px; padding: 14px 18px 14px 14px; border-radius: 20px;
+    background: linear-gradient(120deg, rgba(var(--accent), 0.28), rgba(14, 10, 22, 0.86) 55%);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    opacity: 0; transform: translateY(10px); transition: opacity 0.6s ease, transform 0.6s cubic-bezier(.22,1,.36,1);
+  }
+  .card.on { opacity: 1; transform: none; }
+  body.nobg .card { background: none; border-color: transparent; }
+  canvas { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 70%; pointer-events: none; }
+  .art { position: relative; width: 112px; height: 112px; flex: none; }
+  .art img { width: 100%; height: 100%; border-radius: 12px; object-fit: cover; box-shadow: 0 8px 24px rgba(0,0,0,.45); display: block; }
+  .info { position: relative; flex: 1; min-width: 0; }
+  .t { font-size: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 2px 8px rgba(0,0,0,.5); }
+  .a { font-size: 15px; opacity: .78; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 2px 8px rgba(0,0,0,.5); }
+  .len { margin-top: 14px; }
+  .bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.18); overflow: hidden; }
+  .fill { height: 100%; width: 0; background: rgb(var(--accent)); border-radius: 3px; }
+  .time { display: flex; justify-content: space-between; font-size: 12px; opacity: .7; margin-top: 5px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px rgba(0,0,0,.6); }
+
+  /* spinning record cover */
+  body.spin .art img { border-radius: 50%; animation: spin 4s linear infinite; animation-play-state: paused;
+    box-shadow: 0 8px 24px rgba(0,0,0,.5), 0 0 0 6px #111, 0 0 0 7px rgba(255,255,255,.08); }
+  body.spin.playing .art img { animation-play-state: running; }
+  body.spin .art::after { content: ""; position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: #0b0b0b; box-shadow: 0 0 0 2px rgba(255,255,255,.15); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* pill: one small line */
+  body.pill .card { width: 400px; height: 64px; padding: 8px 18px 8px 8px; gap: 12px; border-radius: 32px; }
+  body.pill .art { width: 48px; height: 48px; }
+  body.pill .art img { border-radius: 50%; box-shadow: none; }
+  body.pill .t { font-size: 16px; }
+  body.pill .a { font-size: 12px; margin-top: 0; }
+  body.pill .len { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; }
+  body.pill .bar { height: 3px; border-radius: 0; background: rgba(255,255,255,.1); }
+  body.pill .time { display: none; }
+  body.pill canvas { height: 100%; opacity: .7; }
+
+  /* tall: portrait, good for TikTok */
+  body.tall .card { width: 300px; height: auto; flex-direction: column; align-items: stretch; padding: 20px; gap: 16px; border-radius: 24px; }
+  body.tall .art { width: 260px; height: 260px; }
+  body.tall .art img { border-radius: 16px; }
+  body.tall.spin .art img { border-radius: 50%; }
+  body.tall .info { text-align: center; }
+  body.tall .t { font-size: 22px; }
+  body.tall canvas { height: 40%; }
+
+  body.no-art .art, body.no-artist .a, body.no-bar .len { display: none; }
+  body.no-art.pill .card { padding-left: 18px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div class="card" id="card">
+    <canvas id="viz"></canvas>
+    <div class="art"><img id="art" alt="" onerror="this.style.visibility='hidden'" onload="this.style.visibility='visible'" /></div>
+    <div class="info">
+      <div class="t" id="title"></div>
+      <div class="a" id="artist"></div>
+      <div class="len">
+        <div class="bar"><div class="fill" id="fill"></div></div>
+        <div class="time"><span id="now">0:00</span><span id="total">0:00</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+// Served by Sonquell itself (OBS), or from the https copy on GitHub Pages (TikTok LIVE Studio),
+// which reads the same data from Sonquell on this PC.
+const STATE_URL = location.protocol === "https:" ? "http://127.0.0.1:8899/state" : "/state";
+const fmt = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+let track = null, base = 0, baseAt = 0, uri = "", target = [], shown = [], fails = 0, lastStyle = "";
+let style = { layout: "card", viz: "bars", art: true, artist: true, bar: true, bg: params.get("bg") !== "0", spin: false, color: null, scale: 100 };
+
+function applyStyle(s) {
+  const key = JSON.stringify(s);
+  if (key === lastStyle) return;
+  lastStyle = key;
+  style = Object.assign(style, s);
+  const b = document.body.classList;
+  b.toggle("pill", style.layout === "pill");
+  b.toggle("tall", style.layout === "tall");
+  b.toggle("nobg", !style.bg);
+  b.toggle("spin", !!style.spin);
+  b.toggle("no-art", !style.art);
+  b.toggle("no-artist", !style.artist);
+  b.toggle("no-bar", !style.bar);
+  $("viz").style.display = style.viz === "none" ? "none" : "";
+  $("wrap").style.transform = `scale(${(style.scale || 100) / 100})`;
+  setAccent();
+}
+function setAccent() {
+  const c = style.color || track?.accent;
+  if (c) $("card").style.setProperty("--accent", c.join(","));
+}
+
+async function pull() {
+  try {
+    const r = await fetch(STATE_URL, { cache: "no-store" });
+    const j = await r.json();
+    fails = 0;
+    target = j.bands || [];
+    if (j.style) applyStyle(j.style);
+    const t = j.track;
+    if (t && t.uri) {
+      if (t.uri !== uri) {
+        uri = t.uri;
+        $("art").src = t.art || "";
+        $("title").textContent = t.title || "";
+        $("artist").textContent = t.artist || "";
+      }
+      track = t;
+      setAccent();
+      document.body.classList.toggle("playing", !!t.playing);
+      base = (t.progress || 0) + (t.playing ? j.age : 0);
+      baseAt = performance.now();
+      $("card").classList.add("on");
+    } else {
+      $("card").classList.remove("on");
+    }
+  } catch {
+    if (++fails > 20) $("card").classList.remove("on");
+  }
+  setTimeout(pull, 60);
+}
+
+const cv = $("viz"), g = cv.getContext("2d");
+function frame() {
+  if (track) {
+    const pos = Math.min(track.duration || 0, base + (track.playing ? performance.now() - baseAt : 0));
+    $("fill").style.width = (track.duration ? (pos / track.duration) * 100 : 0) + "%";
+    $("now").textContent = fmt(pos);
+    $("total").textContent = fmt(track.duration);
+  }
+  if (style.viz !== "none") {
+    const w = cv.width = cv.clientWidth, h = cv.height = cv.clientHeight;
+    const n = 40, acc = getComputedStyle($("card")).getPropertyValue("--accent");
+    for (let i = 0; i < n; i++) {
+      const src = target.length ? target[Math.min(target.length - 1, Math.floor(Math.pow(i / n, 1.2) * (target.length - 6)))] : 0;
+      shown[i] = (shown[i] || 0) + (src - (shown[i] || 0)) * (src > (shown[i] || 0) ? 0.5 : 0.12);
+    }
+    g.clearRect(0, 0, w, h);
+    if (style.viz === "wave") {
+      for (let k = 0; k < 2; k++) {
+        g.beginPath();
+        for (let x = 0; x <= w; x += 3) {
+          const f = x / w, i = Math.min(n - 1, Math.floor(f * n));
+          const y = h * 0.6 + Math.sin(f * (16 + k * 6) - performance.now() / (260 + k * 120)) * shown[i] * h * 0.45 * Math.sin(Math.PI * f);
+          x ? g.lineTo(x, y) : g.moveTo(x, y);
+        }
+        g.strokeStyle = `rgba(${acc}, ${0.6 - k * 0.3})`;
+        g.lineWidth = 2.5 - k;
+        g.stroke();
+      }
+    } else {
+      const bw = w / n;
+      for (let i = 0; i < n; i++) {
+        const bh = Math.max(2, shown[i] * h);
+        g.fillStyle = `rgba(${acc}, ${0.12 + shown[i] * 0.35})`;
+        g.fillRect(i * bw + 1, h - bh, bw - 2, bh);
+      }
+    }
+  }
+  requestAnimationFrame(frame);
+}
+pull();
+frame();
+</script>
+</body>
+</html>
