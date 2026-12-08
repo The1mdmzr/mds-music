@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.7": [
+    "Uses less GPU: the background is drawn at half size, Sonquell drops to 20 fps while you're in another app, and the visualizer pauses while a game is full screen",
+    "New switches for this in Settings > Visualizer > More options",
+  ],
   "0.5.6": [
     "5 moving backgrounds: Waves, Aurora, Stars, Bokeh and Grid (Settings > Appearance). They move with the music",
     "Fixed the Party tab spilling out of the tab bar when the window is narrow",
@@ -140,7 +144,7 @@ const SHARED_CLIENT_ID = "e00e1e4f136e47569601afd3c9d04cde"; // Md's own app (5 
 const DOWNLOAD_URL = "https://github.com/The1mdmzr/mds-music/releases/latest";
 const settings = Object.assign(
   { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true, freeMode: false,
-    beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false,
+    beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false, ecoBg: true, gamePause: true,
     overlay: false, ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100,
     songPopup: true, splash: true, bgStyle: "waves", fullLyrics: true, miniStyle: "full" },
   store.get("settings", {})
@@ -152,7 +156,7 @@ const saveSettings = () => store.set("settings", settings);
 // Which settings each section's "Reset to default" puts back.
 const SECTION_DEFAULTS = {
   appearance: { theme: "glass", bgStyle: "waves", splash: true, songPopup: true, miniStyle: "full", beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", bgWave: true, glow: true, frosted: true },
-  visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fps60: true, pauseBg: false },
+  visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fps60: true, pauseBg: false, ecoBg: true, gamePause: true },
   stream: { ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100 },
   playback: { freeMode: false, hideSpotify: true, openSpotify: true, closeToTray: true, clipboard: true, builtIn: false },
 };
@@ -1862,7 +1866,12 @@ async function onLoggedIn() {
   poll();
 }
 
-let appFocused = true;
+let appFocused = true, gameRunning = false;
+setInterval(async () => {
+  if (!settings.gamePause || appFocused) { if (gameRunning) { gameRunning = false; applyAppearance(); } return; }
+  const g = !!(await invoke("fullscreen_app_running").catch(() => false));
+  if (g !== gameRunning) { gameRunning = g; applyAppearance(); }
+}, 3000);
 function applyAppearance() {
   document.body.dataset.theme = settings.theme;
   document.body.classList.toggle("free", !!settings.freeMode);
@@ -1891,8 +1900,10 @@ function applyAppearance() {
   $("customRow").classList.toggle("on", settings.vizColors === "custom");
   $("customSw").style.background = settings.vizCustom;
   if (!settings.visualizer) setVizFull(false);
-  Viz.setFps(settings.fps60 ? 60 : 30);
-  const paused = settings.pauseBg && !appFocused && !vizFull;
+  // lighter while you're in another app, paused while a game is full screen
+  const background = !appFocused && !vizFull;
+  Viz.setFps(background && settings.ecoBg ? 20 : settings.fps60 ? 60 : 30);
+  const paused = (settings.pauseBg && background) || (settings.gamePause && gameRunning && !vizFull);
   Viz.setPaused(paused);
   Viz.configure({ background: settings.bgWave, visualizer: settings.visualizer });
   invoke("set_audio_source", { spotifyOnly: settings.audioSource === "spotify" }).catch(() => {});
@@ -1924,7 +1935,7 @@ function syncSettingsUI() {
 
   $("overlayBox").hidden = !settings.overlay;
 }
-const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optSplash: "splash", optFullLyrics: "fullLyrics" });
+const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optEcoBg: "ecoBg", optGamePause: "gamePause", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optSplash: "splash", optFullLyrics: "fullLyrics" });
 
 // Applies side effects for settings that talk to the Rust side.
 function applySystemSettings(changed) {
@@ -2137,8 +2148,8 @@ function bindUI() {
     if (e.code === "ArrowLeft" && e.ctrlKey) skip(-1);
   });
   document.addEventListener("visibilitychange", applyAppearance);
-  addEventListener("focus", () => { appFocused = true; if (settings.pauseBg) applyAppearance(); });
-  addEventListener("blur", () => { appFocused = false; if (settings.pauseBg) applyAppearance(); });
+  addEventListener("focus", () => { appFocused = true; applyAppearance(); });
+  addEventListener("blur", () => { appFocused = false; applyAppearance(); });
 }
 
 listen("spectrum", (e) => Viz.feed(e.payload));

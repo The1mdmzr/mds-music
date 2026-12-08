@@ -25,6 +25,32 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+/// True while a game or other app is running full screen in front (not Sonquell itself),
+/// so the visualizer can pause and leave the GPU to the game.
+#[tauri::command]
+fn fullscreen_app_running() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::Shell::SHQueryUserNotificationState;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+        let mut state = 0;
+        if SHQueryUserNotificationState(&mut state) != 0 {
+            return false;
+        }
+        // 2 = busy (full-screen app), 3 = full-screen Direct3D game, 4 = presentation mode
+        if !(2..=4).contains(&state) {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+        pid != std::process::id()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 #[tauri::command]
 fn set_overlay(on: bool) -> u16 {
     overlay::ON.store(on, Ordering::Relaxed);
@@ -559,7 +585,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, fullscreen_app_running, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
         .build(tauri::generate_context!())
         .expect("error while running Sonquell")
         .run(|_app, event| {

@@ -55,7 +55,9 @@ const Viz = (() => {
     { y: 0.64, amp: 0.04, f: 1.7, s: 0.55, ph: 2.2, th: 0.03, a: 0.42 },
   ];
   const sparks = Array.from({ length: 40 }, () => ({ x: Math.random(), y: 0.45 + Math.random() * 0.4, v: 0.2 + Math.random() * 0.8, p: Math.random() * 6.28 }));
-  function sizeBg() { bg.w = bg.canvas.width = innerWidth; bg.h = bg.canvas.height = innerHeight; }
+  // drawn at half size and stretched by CSS: it's a soft glow, so it looks the same for a quarter of the work
+  const BG_SCALE = 0.5;
+  function sizeBg() { bg.w = bg.canvas.width = Math.max(2, Math.round(innerWidth * BG_SCALE)); bg.h = bg.canvas.height = Math.max(2, Math.round(innerHeight * BG_SCALE)); }
   addEventListener("resize", sizeBg);
   sizeBg();
 
@@ -83,7 +85,7 @@ const Viz = (() => {
         s2.x = (s2.x + 0.00008 * s2.z * (1 + lv.mid * 3)) % 1;
         const tw = 0.4 + 0.6 * Math.abs(Math.sin(t * (1 + s2.z) + s2.p));
         g.fillStyle = rgba(L.line, (0.5 + lv.high * 0.5) * tw * s2.z * a);
-        const sz = (0.8 + s2.z * 1.6) * (1 + hit.hat * 0.5);
+        const sz = (0.5 + s2.z * 1.0) * (1 + hit.hat * 0.5);
         g.fillRect(s2.x * W, s2.y * H, sz, sz);
       }
       if (hit.kick > 0.97 && shooting.length < 3 && Math.random() < 0.35) shooting.push({ x: Math.random() * W, y: Math.random() * H * 0.5, l: 1 });
@@ -161,7 +163,7 @@ const Viz = (() => {
     for (const s of sparks) {
       s.x = (s.x + s.v * 0.0005 * (1 + lv.mid * 2)) % 1;
       g.fillStyle = rgba(L.line, (0.15 + lv.high * 0.5) * (0.5 + 0.5 * Math.sin(t * 2 + s.p)) * L.bgAlpha);
-      g.fillRect(s.x * W, s.y * H + Math.sin(t + s.p) * 12, 2, 2);
+      g.fillRect(s.x * W, s.y * H + Math.sin(t + s.p) * 6, 1.2, 1.2);
     }
     g.globalCompositeOperation = "source-over";
   }
