@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.11": [
+    "Biggest GPU fix yet: the blurred album-art background was being re-blurred on every screen refresh. It's now blurred once per song",
+  ],
   "0.5.10": [
     "Big GPU fix: the progress bar was redrawing on every screen refresh (up to 169 times a second), which made the glass blur redraw too. Now 30 times a second, and 4 in the background",
   ],
@@ -721,10 +724,12 @@ function setTrack(item) {
     const layers = [$("bgA"), $("bgB")];
     const next = 1 - bgFront;
     const small = bestImage(item.album?.images, 200) || art;
-    layers[next].style.backgroundImage = `url("${small}")`;
-    layers[next].classList.add("on");
-    layers[bgFront].classList.remove("on");
-    bgFront = next;
+    blurredArt(small).then((url) => {
+      layers[next].style.backgroundImage = `url("${url}")`;
+      layers[next].classList.add("on");
+      layers[bgFront].classList.remove("on");
+      bgFront = next;
+    });
     tintFrom(small);
   }
   $("vizInfoTitle").textContent = item.name;
@@ -813,6 +818,27 @@ function songPopup(item) {
   if (!settings.songPopup || (appFocused && !document.hidden)) return;
   const data = { title: item.name, artist: artistsOf(item), art: bestImage(item.album?.images, 64) };
   invoke("show_popup", { json: JSON.stringify(data) }).catch(() => {});
+}
+
+// Blur the cover once into a tiny picture for the background. Blurring it live with CSS meant the
+// GPU redid a huge blur on every screen refresh while the background drifted.
+function blurredArt(url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = c.height = 96;
+        const g = c.getContext("2d");
+        g.filter = "blur(9px)";
+        g.drawImage(img, -24, -24, 144, 144);
+        resolve(c.toDataURL("image/jpeg", 0.85));
+      } catch { resolve(url); }
+    };
+    img.onerror = () => resolve(url);
+    img.src = url;
+  });
 }
 
 // Average colour of the cover, used for the wave and accent colour.
