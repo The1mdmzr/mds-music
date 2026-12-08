@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.9": [
+    "More reliable switch to the lighter background mode when you click into another app",
+  ],
   "0.5.8": [
     "Even less GPU while you're in another app: the frosted glass switches to solid panels until you come back",
   ],
@@ -2154,6 +2157,7 @@ function bindUI() {
     if (e.code === "ArrowLeft" && e.ctrlKey) skip(-1);
   });
   document.addEventListener("visibilitychange", applyAppearance);
+  listen("app-focus", (e) => { if (appFocused !== !!e.payload) { appFocused = !!e.payload; applyAppearance(); } });
   addEventListener("focus", () => { appFocused = true; applyAppearance(); });
   addEventListener("blur", () => { appFocused = false; applyAppearance(); });
 }

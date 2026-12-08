@@ -578,6 +578,12 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // tell the page when Windows moves focus, so it can go light in the background
+            if let WindowEvent::Focused(focused) = event {
+                if window.label() == "main" {
+                    let _ = window.emit("app-focus", *focused);
+                }
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" && CLOSE_TO_TRAY.load(Ordering::Relaxed) {
                     api.prevent_close();
