@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.10": [
+    "Big GPU fix: the progress bar was redrawing on every screen refresh (up to 169 times a second), which made the glass blur redraw too. Now 30 times a second, and 4 in the background",
+  ],
   "0.5.9": [
     "More reliable switch to the lighter background mode when you click into another app",
   ],
@@ -899,19 +902,26 @@ function setVolumeUI(v) {
 
 // Progress bar runs on the display's refresh rate so it glides instead of stepping.
 let lastNow = "", lastTotal = "";
+// Moves the progress bar between polls. It used to run on every screen refresh (169 times a second
+// on a 169 Hz monitor), and each move made Windows redo the frosted blur. Now it's 30 times a
+// second while you're looking, 4 times a second in the background.
+let lastPct = -1;
 function tickProgress() {
   if (!seeking && !document.hidden) {
     const pos = currentProgress();
     const pct = player.duration ? (pos / player.duration) * 100 : 0;
-    $("progressFill").style.width = pct + "%";
-    $("progressKnob").style.left = pct + "%";
+    if (Math.abs(pct - lastPct) > 0.02) {
+      lastPct = pct;
+      $("progressFill").style.width = pct + "%";
+      $("progressKnob").style.left = pct + "%";
+    }
     const now = fmt(pos), total = fmt(player.duration);
     if (now !== lastNow) $("timeNow").textContent = lastNow = now;
     if (total !== lastTotal) $("timeTotal").textContent = lastTotal = total;
     if (lyricsOpen) syncLyrics(pos);
     if (vizFull && settings.fullLyrics) syncFullLyrics(pos);
   }
-  requestAnimationFrame(tickProgress);
+  setTimeout(tickProgress, document.hidden ? 1000 : appFocused || vizFull || mini ? 33 : 250);
 }
 
 // ---------- Free mode (normal Spotify, no Premium) ----------
@@ -2181,7 +2191,7 @@ bindPeople();
 applyAppearance();
 renderAccount();
 renderPlayer();
-requestAnimationFrame(tickProgress);
+tickProgress();
 requestAnimationFrame(moveTabIndicator);
 invoke("app_version").then((v) => {
   $("appVersion").textContent = "v" + v;
