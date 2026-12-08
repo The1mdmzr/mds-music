@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.8": [
+    "Even less GPU while you're in another app: the frosted glass switches to solid panels until you come back",
+  ],
   "0.5.7": [
     "Uses less GPU: the background is drawn at half size, Sonquell drops to 20 fps while you're in another app, and the visualizer pauses while a game is full screen",
     "New switches for this in Settings > Visualizer > More options",
@@ -1903,6 +1906,9 @@ function applyAppearance() {
   // lighter while you're in another app, paused while a game is full screen
   const background = !appFocused && !vizFull;
   Viz.setFps(background && settings.ecoBg ? 20 : settings.fps60 ? 60 : 30);
+  // the frosted blur has to be redone every frame over a moving background, which is the most
+  // expensive thing on screen: swap to solid panels while you're in another app
+  document.body.classList.toggle("eco", background && !!settings.ecoBg);
   const paused = (settings.pauseBg && background) || (settings.gamePause && gameRunning && !vizFull);
   Viz.setPaused(paused);
   Viz.configure({ background: settings.bgWave, visualizer: settings.visualizer });
