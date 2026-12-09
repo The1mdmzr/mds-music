@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.12": [
+    "Fixed: adding songs while you're a guest in a friend's Jam silently did nothing. Sonquell now knows you're a guest and sends the song to Spotify so you can add it there",
+    "Party tab shows when you're in a friend's Jam, with an \"I left the Jam\" button",
+  ],
   "0.5.11": [
     "Biggest GPU fix yet: the blurred album-art background was being re-blurred on every screen refresh. It's now blurred once per song",
   ],
@@ -591,6 +595,7 @@ async function openJamInSpotify(link) {
   } catch (e) { toast(String(e)); finishJam(); return false; }
   party.history = [{ link, at: Date.now() }, ...party.history.filter((h) => h.link !== link)].slice(0, 5);
   store.set("jamHistory", party.history);
+  setJamGuest(true);
   rehideTimer = setTimeout(finishJam, 90000);
   return true;
 }
@@ -1419,15 +1424,28 @@ async function copyText(text, msg) {
 
 // ---------- queue ----------
 let queueData = null, queueTimer = null;
+// In a friend's Jam, Spotify accepts "add to queue" from other apps but quietly ignores it,
+// so songs go through the Spotify app instead. Joining from Sonquell marks you as a guest
+// for 8 hours, or until you host your own Jam or tap "I left the Jam".
+let jamGuestAt = store.get("jamGuestAt", 0);
+function setJamGuest(on) { jamGuestAt = on ? Date.now() : 0; store.set("jamGuestAt", jamGuestAt); if (view.tab === "party") renderParty(); }
+const inFriendsJam = () => jamGuestAt && Date.now() - jamGuestAt < 8 * 3600 * 1000;
+
 async function addToQueue(track) {
-  if (!settings.freeMode) {
+  if (!settings.freeMode && !inFriendsJam()) {
     try {
       // No device_id first: lets Spotify put it in whatever session is playing (your own or a Jam you host)
       try { await api("/me/player/queue", { method: "POST", query: { uri: track.uri } }); }
       catch { await api("/me/player/queue", { method: "POST", query: { uri: track.uri, device_id: await ensureDevice() } }); }
-      toast(`Added "${track.name}" to the queue`);
-      if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(600);
-      return;
+      // make sure it really landed, since Spotify can say OK and drop it
+      await new Promise((r) => setTimeout(r, 900));
+      const q = await fetchQueue();
+      const landed = !q || q.error || [q.currently_playing, ...(q.queue || [])].some((t) => t?.uri === track.uri);
+      if (landed) {
+        toast(`Added "${track.name}" to the queue`);
+        if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(600);
+        return;
+      }
     } catch {}
   }
   // Spotify only lets its own app add songs to a Jam you joined (and needs it on Free), so hand off to Spotify
@@ -1514,6 +1532,7 @@ const party = { hosting: false, invite: null, history: store.get("jamHistory", [
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 async function hostJam() {
+  setJamGuest(false);
   party.hosting = true;
   party.invite = null;
   clearTimeout(rehideTimer);
@@ -1592,6 +1611,16 @@ function renderParty() {
   row.append(input, go);
   join.append(row);
   box.append(join);
+
+  if (inFriendsJam()) {
+    const gc = el("div", "party-card");
+    gc.append(el("h4", null, "You're in a friend's Jam"));
+    gc.append(el("p", null, "Spotify only takes songs for a friend's Jam from its own app, so Add to queue opens the song in Spotify: right-click it there and pick Add to queue."));
+    const left = el("button", "pill", "I left the Jam");
+    left.addEventListener("click", () => setJamGuest(false));
+    gc.append(left);
+    box.append(gc);
+  }
 
   // queue
   const qc = el("div", "party-card");
