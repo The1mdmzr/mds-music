@@ -63,7 +63,8 @@ fn serve(addr: &'static str) {
                         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(stream)));
                     });
                 }
-                Err(_) => std::thread::sleep(Duration::from_millis(15)),
+                // a new viewer only waits up to a tenth of a second; checking 67 times a second was waste
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
         }
     }
@@ -98,7 +99,7 @@ fn handle(mut s: TcpStream) {
 
     if path == "/events" {
         // one open connection, ~30 updates a second
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: keep-alive\r\n\r\n";
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n";
         if s.write_all(head.as_bytes()).is_err() {
             return;
         }
@@ -119,7 +120,7 @@ fn handle(mut s: TcpStream) {
         _ => ("404 Not Found", "text/plain", "Not found".to_string()),
     };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = s.write_all(head.as_bytes());

@@ -219,5 +219,10 @@ void main() {
     ping = 1 - ping;
   }
 
-  return { render };
+  // If the graphics driver resets (sleep, driver update, a game grabbing the GPU) everything above
+  // is gone, so the 2D styles take over until Sonquell restarts instead of a black box.
+  let lost = false;
+  canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); lost = true; window.dispatchEvent(new Event("vizgl-lost")); });
+
+  return { render, ok: () => !lost };
 })();

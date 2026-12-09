@@ -166,17 +166,23 @@ async function pull() {
 }
 
 const cv = $("viz"), g = cv.getContext("2d");
+let acc = "", accAt = -1e9;
 function frame() {
   if (track) {
     const pos = Math.min(track.duration || 0, base + (track.playing ? performance.now() - baseAt : 0));
     $("fill").style.width = (track.duration ? (pos / track.duration) * 100 : 0) + "%";
-    $("now").textContent = fmt(pos);
-    $("total").textContent = fmt(track.duration);
+    const a = fmt(pos), b = fmt(track.duration);
+    if ($("now").textContent !== a) $("now").textContent = a;
+    if ($("total").textContent !== b) $("total").textContent = b;
   }
   if (style.viz !== "none") {
+    // resizing a canvas throws its pixels away and reallocates it, so only do it when the size changes
     const dpr = Math.min(2, devicePixelRatio || 1);
-    const w = cv.width = Math.round(cv.clientWidth * dpr), h = cv.height = Math.round(cv.clientHeight * dpr);
-    const n = 28, acc = getComputedStyle($("card")).getPropertyValue("--accent").trim();
+    const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+    if (cv.width !== w) cv.width = w;
+    if (cv.height !== h) cv.height = h;
+    const n = 28;
+    if (performance.now() - accAt > 500) { accAt = performance.now(); acc = getComputedStyle($("card")).getPropertyValue("--accent").trim(); }
     for (let i = 0; i < n; i++) {
       // bass in the middle, higher notes out to the sides
       const f = Math.abs(((i + 0.5) / n) * 2 - 1);

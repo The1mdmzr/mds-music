@@ -23,6 +23,10 @@ const Viz = (() => {
     ocean: [[0, 120, 255], [0, 220, 200], [120, 255, 240]],
   };
   const glowEl = document.getElementById("coverGlow");
+  // the album-art background drifts here, at the visualizer's frame rate. As a CSS animation it ran at
+  // the monitor's full refresh rate and made the frosted panels redo their blur every refresh.
+  const artLayers = [...document.querySelectorAll(".bg")];
+  let lastDrift = "";
   // drum hits from the audio thread: jump to 1 on a hit, then fade
   const hit = { kick: 0, snare: 0, hat: 0 };
   const punch = () => Math.max(lv.bass * 0.6, hit.kick * 0.75);
@@ -218,12 +222,14 @@ const Viz = (() => {
       const pos = k / (P - 1), x = pos * W, y = centerAt(pos);
       k ? g.lineTo(x, y) : g.moveTo(x, y);
     }
-    g.filter = `blur(${Math.round(H * 0.06)}px)`;
-    g.strokeStyle = rgba(L.cardLine, 0.1 + lv.level * 0.12);
-    g.lineWidth = H * (0.12 + lv.bass * 0.1);
+    // stacked soft strokes instead of a canvas blur filter, which redid a big blur every frame
     g.lineCap = "round";
-    g.stroke();
-    g.filter = "none";
+    const glowA = 0.1 + lv.level * 0.12, glowW = H * (0.12 + lv.bass * 0.1);
+    for (const [wk, ak] of [[2.2, 0.22], [1.5, 0.3], [0.9, 0.45]]) {
+      g.strokeStyle = rgba(L.cardLine, glowA * ak);
+      g.lineWidth = glowW * wk;
+      g.stroke();
+    }
 
     // the silk: many thin lines that twist around each other
     for (let i = 0; i < LINES; i++) {
@@ -296,7 +302,7 @@ const Viz = (() => {
     });
   }
   const GL_STYLES = ["valley", "aurora"];
-  const useGL = () => GL_STYLES.includes(style) && !!GLViz;
+  const useGL = () => GL_STYLES.includes(style) && !!GLViz && GLViz.ok();
 
   // ---------------- extra 2D styles ----------------
   const parts = [];
@@ -418,6 +424,11 @@ const Viz = (() => {
     const L = look();
     if (bg.on) drawBg(L);
     if (card.on) useGL() ? drawGL() : style === "ribbon" ? drawCard(L) : draw2D(L);
+    if (artLayers.length) {
+      const ph = (t % 80) / 40, e = 0.5 - 0.5 * Math.cos(Math.PI * (ph > 1 ? 2 - ph : ph)); // 40 s there, 40 s back
+      const tf = `scale(${(1.05 + e * 0.13).toFixed(4)}) rotate(${(e * 4).toFixed(3)}deg)`;
+      if (tf !== lastDrift) { lastDrift = tf; for (const a of artLayers) a.style.transform = tf; }
+    }
     if (glowEl) {
       // a steady glow that swells with the melody and chords, not the drums
       harmony += ((lv.mid * 0.7 + lv.level * 0.5) - harmony) * 0.04;

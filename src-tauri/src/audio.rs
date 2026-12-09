@@ -11,6 +11,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
+/// Milliseconds between spectrum updates sent to the app: matches the visualizer's frame rate,
+/// so nothing is worked out (or sent) that the screen would never show.
+pub static FRAME_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(16);
 /// Listen to the Spotify app only (Windows 10 2004+), instead of everything the PC plays.
 pub static SPOTIFY_ONLY: AtomicBool = AtomicBool::new(true);
 /// 0 = all PC audio, 1 = Spotify only, 2 = Spotify only wanted but not available (fell back)
@@ -420,9 +423,14 @@ fn analyze_loop(app: AppHandle, ring: Arc<Mutex<Ring>>) {
             Spectrum { bands, bass: avg(bass), mid: avg(mid), high: avg(high), level: (level * 3.0).min(1.0), kick, snare, hat },
         );
 
+        // the stream overlay wants ~30 a second even while the app itself is slowed down
+        let mut every = FRAME_MS.load(Ordering::Relaxed).clamp(16, 100);
+        if crate::overlay::recently_polled() {
+            every = every.min(33);
+        }
         let spent = frame_start.elapsed();
-        if spent < Duration::from_millis(16) {
-            std::thread::sleep(Duration::from_millis(16) - spent);
+        if spent < Duration::from_millis(every) {
+            std::thread::sleep(Duration::from_millis(every) - spent);
         }
     }
 }

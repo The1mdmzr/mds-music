@@ -11,12 +11,9 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 
-/// When true, the close button hides the window to the system tray instead of quitting.
-static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+static MINIMIZED: AtomicBool = AtomicBool::new(false);
 
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -102,6 +99,12 @@ fn show_popup(app: AppHandle, json: String) -> Result<(), String> {
     let scale = mon.scale_factor();
     let (mx, my) = (mon.position().x as f64 / scale, mon.position().y as f64 / scale);
     let (mw, mh) = (mon.size().width as f64 / scale, mon.size().height as f64 / scale);
+    // only one popup at a time: skipping fast used to stack a new window for every song
+    for (l, w) in app.webview_windows() {
+        if l.starts_with("popup") {
+            let _ = w.close();
+        }
+    }
     let label = format!("popup{}", POPUP_COUNT.fetch_add(1, Ordering::Relaxed));
     let win = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("popup.html".into()))
         .title("Sonquell")
@@ -144,10 +147,6 @@ fn show_no_activate(w: &tauri::WebviewWindow) {
     let _ = w.show();
 }
 
-#[tauri::command]
-fn set_close_to_tray(on: bool) {
-    CLOSE_TO_TRAY.store(on, Ordering::Relaxed);
-}
 use std::time::{Duration, Instant};
 
 /// Opens the Spotify login page in the default browser and waits for Spotify
@@ -418,21 +417,6 @@ fn start_pin_keeper(app: AppHandle) {
     });
 }
 
-/// Start Sonquell with Windows (it starts hidden in the tray).
-#[tauri::command]
-fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
-    use tauri_plugin_autostart::ManagerExt;
-    let al = app.autolaunch();
-    if on { al.enable() } else { al.disable() }.map_err(|e| e.to_string())?;
-    al.is_enabled().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn get_autostart(app: AppHandle) -> bool {
-    use tauri_plugin_autostart::ManagerExt;
-    app.autolaunch().is_enabled().unwrap_or(false)
-}
-
 /// Presses a media key (play/pause, next, previous). The Spotify app obeys these on free
 /// accounts too, which is how Free mode controls playback without Premium.
 #[tauri::command]
@@ -508,8 +492,11 @@ fn audio_source_status() -> &'static str {
 }
 
 #[tauri::command]
-fn set_visualizer(on: bool) {
+fn set_visualizer(on: bool, fps: Option<u64>) {
     audio::ENABLED.store(on, Ordering::Relaxed);
+    if let Some(f) = fps.filter(|f| *f > 0) {
+        audio::FRAME_MS.store(1000 / f, Ordering::Relaxed);
+    }
 }
 
 /// Writes any crash to %LOCALAPPDATA%\com.md.glassplayer\logs\crash.log so problems can be diagnosed.
@@ -536,18 +523,19 @@ fn main() {
     tauri::Builder::default()
         // opening the app again (Start menu, desktop) just brings back the one already running
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--tray"]),
-        ))
+        // kept only to remove the old "Start with Windows" entry (it opened Sonquell hidden in the tray)
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             install_crash_log(app);
             start_pin_keeper(app.handle().clone());
-            // started with Windows: stay in the tray until clicked
-            if std::env::args().any(|a| a == "--tray") {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.hide();
+            // older versions could start hidden with Windows; take that entry away so
+            // nobody has an invisible copy running all day
+            {
+                use tauri_plugin_autostart::ManagerExt;
+                let al = app.autolaunch();
+                if al.is_enabled().unwrap_or(false) {
+                    let _ = al.disable();
                 }
             }
             audio::start(app.handle().clone());
@@ -555,34 +543,6 @@ fn main() {
             #[cfg(windows)]
             spotify_window::start_watcher();
 
-            // System tray icon: left-click opens the app, right-click shows controls.
-            let show = MenuItem::with_id(app, "show", "Show Sonquell", true, None::<&str>)?;
-            let play = MenuItem::with_id(app, "playpause", "Play / Pause", true, None::<&str>)?;
-            let next = MenuItem::with_id(app, "next", "Next", true, None::<&str>)?;
-            let prev = MenuItem::with_id(app, "prev", "Previous", true, None::<&str>)?;
-            let sep = PredefinedMenuItem::separator(app)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &play, &next, &prev, &sep, &quit])?;
-            let mut tray = TrayIconBuilder::with_id("main")
-                .tooltip("Sonquell")
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => show_main(app),
-                    "quit" => app.exit(0),
-                    other => {
-                        let _ = app.emit("tray-action", other.to_string());
-                    }
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                        show_main(tray.app_handle());
-                    }
-                });
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
-            }
-            tray.build(app)?;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -592,14 +552,24 @@ fn main() {
                     let _ = window.emit("app-focus", *focused);
                 }
             }
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && CLOSE_TO_TRAY.load(Ordering::Relaxed) {
-                    api.prevent_close();
-                    let _ = window.hide(); // hidden windows leave the taskbar and Alt+Tab
+            // WebView2 doesn't always mark the page hidden when minimized, so say it directly:
+            // the page then stops drawing and stops asking Spotify while nothing plays
+            if let WindowEvent::Resized(_) = event {
+                if window.label() == "main" {
+                    let min = window.is_minimized().unwrap_or(false);
+                    if MINIMIZED.swap(min, Ordering::Relaxed) != min {
+                        let _ = window.emit("app-minimized", min);
+                    }
+                }
+            }
+            // closing the main window quits everything (song popups included)
+            if let WindowEvent::CloseRequested { .. } = event {
+                if window.label() == "main" {
+                    window.app_handle().exit(0);
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, secure::secure_save, secure::secure_load, secure::secure_delete, fullscreen_app_running, quit_app, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, secure::secure_save, secure::secure_load, secure::secure_delete, fullscreen_app_running, quit_app, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify])
         .build(tauri::generate_context!())
         .expect("error while running Sonquell")
         .run(|_app, event| {

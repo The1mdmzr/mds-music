@@ -13,12 +13,30 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOWMINNOACTIVE,
 };
 
+/// Which process ids are Spotify, so the 2-second watcher doesn't open every
+/// visible window's process each time. Forgotten every minute (ids get reused).
+static PID_CACHE: Mutex<(Option<std::time::Instant>, Vec<(u32, bool)>)> = Mutex::new((None, Vec::new()));
+
 unsafe fn is_spotify(hwnd: HWND) -> bool {
     let mut pid = 0u32;
     GetWindowThreadProcessId(hwnd, &mut pid);
     if pid == 0 {
         return false;
     }
+    let mut cache = PID_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if cache.0.map_or(true, |t| t.elapsed() > Duration::from_secs(60)) {
+        cache.0 = Some(std::time::Instant::now());
+        cache.1.clear();
+    }
+    if let Some(&(_, yes)) = cache.1.iter().find(|(p, _)| *p == pid) {
+        return yes;
+    }
+    let yes = process_is_spotify(pid);
+    cache.1.push((pid, yes));
+    yes
+}
+
+unsafe fn process_is_spotify(pid: u32) -> bool {
     let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
     if process.is_null() {
         return false;

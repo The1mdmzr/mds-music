@@ -37,6 +37,13 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.6.3": [
+    "No more tray icon: the close button quits Sonquell, minimize goes to the taskbar. \"Start with Windows\" is removed",
+    "Stops asking Spotify anything while minimized with nothing playing, so it stops eating the shared request limit",
+    "Fixed a loop that could ask Spotify every half second at the end of a song",
+    "Lighter on the GPU: the background drift, visualizer glow, lyrics and stream overlay redraw much less",
+    "Song popups no longer stack up when you skip fast",
+  ],
   "0.6.2": [
     "Your Spotify login is now stored encrypted by Windows",
     "Added a user agreement and privacy policy (Settings > Backup > Terms and privacy). You'll be asked to agree once",
@@ -173,7 +180,7 @@ const CHANGELOG = {
 const SHARED_CLIENT_ID = "e00e1e4f136e47569601afd3c9d04cde"; // Md's own app (5 people)
 const DOWNLOAD_URL = "https://github.com/The1mdmzr/mds-music/releases/latest";
 const settings = Object.assign(
-  { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, closeToTray: true, autoUpdate: true, freeMode: false,
+  { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, autoUpdate: true, freeMode: false,
     beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false, ecoBg: true, gamePause: true,
     overlay: false, ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100,
     songPopup: true, splash: true, bgStyle: "waves", fullLyrics: true, miniStyle: "full" },
@@ -188,7 +195,7 @@ const SECTION_DEFAULTS = {
   appearance: { theme: "glass", bgStyle: "waves", splash: true, songPopup: true, miniStyle: "full", beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", bgWave: true, glow: true, frosted: true },
   visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fps60: true, pauseBg: false, ecoBg: true, gamePause: true },
   stream: { ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100 },
-  playback: { freeMode: false, hideSpotify: true, openSpotify: true, closeToTray: true, clipboard: true, builtIn: false },
+  playback: { freeMode: false, hideSpotify: true, openSpotify: true, clipboard: true, builtIn: false },
 };
 const hexToRgb = (h) => { const n = parseInt(String(h).replace("#", ""), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 saveSettings();
@@ -230,8 +237,10 @@ function toast(msg, action) {
 const b64url = (bytes) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
+let loginPending = false;
 async function login() {
   if (!termsAccepted()) return showTerms();
+  if (loginPending) { toast("Finish logging in in your browser"); return; }
   if (!settings.clientId) { toast("Paste your Client ID first"); $("clientId").focus(); return; }
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(64)));
   const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
@@ -247,6 +256,7 @@ async function login() {
   });
 
   $("btnLogin").textContent = "Waiting…";
+  loginPending = true;
   try {
     const q = new URLSearchParams(await invoke("spotify_login", { authUrl: url }));
     if (q.get("error")) throw new Error("Spotify said: " + q.get("error"));
@@ -263,6 +273,7 @@ async function login() {
   } catch (e) {
     toast(String(e.message || e));
   } finally {
+    loginPending = false;
     renderAccount();
   }
 }
@@ -536,7 +547,7 @@ async function play(body, fromUser = true) {
   try {
     const id = await ensureDevice();
     await api("/me/player/play", { method: "PUT", query: { device_id: id }, body });
-    setTimeout(poll, 500);
+    pollSoon(500);
   } catch (e) {
     if (isPremiumErr(e)) { enterFreeMode(); return freePlay(body); }
     toast(e.message);
@@ -658,7 +669,7 @@ function finishJam() {
   party.hosting = false;
   $("btnJoinJam").onclick = null;
   if (settings.hideSpotify) invoke("set_hide_spotify", { on: true }).catch(() => {});
-  setTimeout(poll, 800);
+  pollSoon(800);
 }
 
 // ---------- Spotify links ----------
@@ -707,10 +718,28 @@ async function shareCurrent() {
 
 // ---------- playback state ----------
 const player = { item: null, playing: false, progress: 0, duration: 0, at: performance.now(), volume: 50, deviceId: null, deviceName: "" };
-let pollTimer = null;
+let pollTimer = null, pollBusy = false, pollAgain = false, pollIdle = false;
+// minimized counts as hidden (WebView2 doesn't always tell the page it's minimized)
+let minimized = false;
+const isHidden = () => document.hidden || minimized;
+
+// Every action that changes playback asks for one quick check; several clicks in a row still make one request.
+function pollSoon(ms = 400) {
+  if (!auth) return;
+  pollIdle = false;
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(poll, ms);
+}
+// Coming back to Sonquell after it sat idle: check right away.
+function wakePoll() {
+  if (pollIdle && auth && !isHidden()) pollSoon(0);
+}
 
 async function poll() {
   if (!auth) return;
+  // one request at a time; a check asked for meanwhile runs right after this one
+  if (pollBusy) { pollAgain = true; return; }
+  pollBusy = true;
   try {
     const p = await api("/me/player");
     if (!p) {
@@ -731,19 +760,25 @@ async function poll() {
       player.duration = p.item?.duration_ms || player.duration;
     }
   } catch {}
+  pollBusy = false;
   renderPlayer();
   pushOverlay();
   // Every Sonquell on the same Client ID shares one Spotify request limit, so ask as little as
   // possible: the progress bar fills the gaps itself, and a check is timed for the end of the song
   // so the next one still shows up right away.
-  let delay = document.hidden && !overlayLive ? 20000 : !player.playing ? 10000 : appFocused || overlayLive ? 5000 : 9000;
+  clearTimeout(pollTimer);
+  // Minimized (or hidden) with nothing playing and no stream overlay: stop asking entirely.
+  // Opening the window or pressing anything starts it again.
+  if (isHidden() && !player.playing && !overlayLive) { pollIdle = true; return; }
+  let delay = isHidden() && !overlayLive ? 20000 : !player.playing ? (appFocused ? 10000 : 15000) : appFocused || overlayLive ? 5000 : 9000;
   if (player.playing && player.duration) {
     const left = player.duration - currentProgress();
-    if (left > 0) delay = Math.min(delay, left + 600);
+    // at least 2.5 s, or a song Spotify still reports as ending would be asked about every half second
+    if (left > 0) delay = Math.max(2500, Math.min(delay, left + 600));
   }
   delay += Math.random() * 600; // spread friends' requests out a little
+  if (pollAgain) { pollAgain = false; delay = 400; }
   if (Date.now() < rateLimitedUntil) delay = Math.max(delay, rateLimitedUntil - Date.now() + 500);
-  clearTimeout(pollTimer);
   pollTimer = setTimeout(poll, delay);
 }
 
@@ -832,7 +867,7 @@ async function openDevices(ev) {
         await api("/me/player", { method: "PUT", body: { device_ids: [d.id], play: player.playing } });
         player.deviceId = d.id; player.deviceName = d.name; renderPlayer();
         toast(`Playing on ${d.name}`);
-        setTimeout(poll, 1200);
+        pollSoon(1200);
       } catch (err) { toast(err.message); }
     });
     menu.append(b);
@@ -865,12 +900,14 @@ function pushOverlayStyle() {
 }
 setInterval(async () => {
   if (!settings.overlay) { overlayLive = false; return; }
+  const was = overlayLive;
   overlayLive = await invoke("overlay_active").catch(() => false);
+  if (overlayLive && !was && pollIdle) pollSoon(0);
 }, 4000);
 function songPopup(item) {
   // skip the song that's already on when the app opens, and when you're looking at Sonquell
   if (!popupReady) { popupReady = true; return; }
-  if (!settings.songPopup || (appFocused && !document.hidden)) return;
+  if (!settings.songPopup || (appFocused && !isHidden())) return;
   const data = { title: item.name, artist: artistsOf(item), art: bestImage(item.album?.images, 64) };
   invoke("show_popup", { json: JSON.stringify(data) }).catch(() => {});
 }
@@ -988,7 +1025,7 @@ let lastNow = "", lastTotal = "";
 // second while you're looking, 4 times a second in the background.
 let lastPct = -1;
 function tickProgress() {
-  if (!seeking && !document.hidden) {
+  if (!seeking && !isHidden()) {
     const pos = currentProgress();
     const pct = player.duration ? (pos / player.duration) * 100 : 0;
     if (Math.abs(pct - lastPct) > 0.02) {
@@ -1002,7 +1039,7 @@ function tickProgress() {
     if (lyricsOpen) syncLyrics(pos);
     if (vizFull && settings.fullLyrics) syncFullLyrics(pos);
   }
-  setTimeout(tickProgress, document.hidden ? 1000 : appFocused || vizFull || mini ? 33 : 250);
+  setTimeout(tickProgress, isHidden() ? 1000 : appFocused || vizFull || mini ? 33 : 250);
 }
 
 // ---------- Free mode (normal Spotify, no Premium) ----------
@@ -1025,7 +1062,7 @@ function needsPremium(what) {
 
 async function mediaKey(key) {
   try { await invoke("media_key", { key }); } catch (e) { toast(String(e)); }
-  setTimeout(poll, 700);
+  pollSoon(700);
 }
 
 // Opens a song, album or playlist in the Spotify app, which can play it on any account.
@@ -1041,7 +1078,7 @@ async function freePlay(body) {
   } catch (e) { toast(String(e)); return; }
   toast("Opened in Spotify. Press play there if it doesn't start");
   freeRehide = setTimeout(() => { if (settings.hideSpotify) invoke("set_hide_spotify", { on: true }).catch(() => {}); }, 25000);
-  setTimeout(poll, 1500);
+  pollSoon(1500);
 }
 
 async function togglePlay() {
@@ -1060,7 +1097,7 @@ async function togglePlay() {
     if (isPremiumErr(e)) { enterFreeMode(); return mediaKey("playpause"); }
     toast(e.message);
   }
-  setTimeout(poll, 400);
+  pollSoon(400);
 }
 
 async function skip(dir) {
@@ -1071,7 +1108,7 @@ async function skip(dir) {
     if (isPremiumErr(e)) { enterFreeMode(); return mediaKey(dir > 0 ? "next" : "prev"); }
     toast(e.message);
   }
-  setTimeout(poll, 400);
+  pollSoon(400);
 }
 
 function bindSeek() {
@@ -1092,7 +1129,7 @@ function bindSeek() {
     const ms = Math.round(pctAt(e) * player.duration);
     player.progress = ms; player.at = performance.now();
     seeking = false; bar.classList.remove("drag");
-    if (settings.freeMode) { needsPremium("Jumping to a spot in the song"); setTimeout(poll, 300); return; }
+    if (settings.freeMode) { needsPremium("Jumping to a spot in the song"); pollSoon(300); return; }
     try { await api("/me/player/seek", { method: "PUT", query: { position_ms: ms } }); }
     catch (err) { if (isPremiumErr(err)) { enterFreeMode(); needsPremium("Jumping to a spot in the song"); } else toast(err.message); }
   });
@@ -1996,7 +2033,7 @@ async function onLoggedIn() {
   startBuiltInPlayer();
   renderAccount();
   switchTab(view.tab);
-  poll();
+  pollSoon(0);
 }
 
 let appFocused = true, gameRunning = false;
@@ -2039,14 +2076,22 @@ function applyAppearance() {
   // the frosted blur has to be redone every frame over a moving background, which is the most
   // expensive thing on screen: swap to solid panels while you're in another app
   document.body.classList.toggle("eco", background && !!settings.ecoBg);
-  const paused = (settings.pauseBg && background) || (settings.gamePause && gameRunning && !vizFull);
+  const paused = (settings.pauseBg && background) || (settings.gamePause && gameRunning && !vizFull) || minimized;
   Viz.setPaused(paused);
   Viz.configure({ background: settings.bgWave, visualizer: settings.visualizer });
-  invoke("set_audio_source", { spotifyOnly: settings.audioSource === "spotify" }).catch(() => {});
-  invoke("set_overlay", { on: !!settings.overlay }).catch(() => {});
-  // audio capture only runs while something on screen uses it
-  const listening = (settings.visualizer || settings.bgWave || settings.beatGlow) && !document.hidden && !paused;
-  invoke("set_visualizer", { on: listening }).catch(() => {});
+  tellRust("set_audio_source", { spotifyOnly: settings.audioSource === "spotify" });
+  tellRust("set_overlay", { on: !!settings.overlay });
+  // audio capture only runs while something on screen uses it, and only as often as it's drawn
+  const listening = (settings.visualizer || settings.bgWave || settings.beatGlow) && !isHidden() && !paused;
+  tellRust("set_visualizer", { on: listening, fps: background && settings.ecoBg ? 20 : settings.fps60 ? 60 : 30 });
+}
+// Sends a setting to the Rust side only when it differs from what was last sent.
+const sentToRust = {};
+function tellRust(cmd, args) {
+  const key = JSON.stringify(args);
+  if (sentToRust[cmd] === key) return;
+  sentToRust[cmd] = key;
+  invoke(cmd, args).catch(() => { delete sentToRust[cmd]; });
 }
 
 // Range inputs fill up to their value (the CSS reads --val).
@@ -2071,14 +2116,13 @@ function syncSettingsUI() {
 
   $("overlayBox").hidden = !settings.overlay;
 }
-const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optTray: "closeToTray", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optEcoBg: "ecoBg", optGamePause: "gamePause", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optSplash: "splash", optFullLyrics: "fullLyrics" });
+const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optEcoBg: "ecoBg", optGamePause: "gamePause", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optSplash: "splash", optFullLyrics: "fullLyrics" });
 
 // Applies side effects for settings that talk to the Rust side.
 function applySystemSettings(changed) {
-  if (changed.includes("overlay")) { invoke("set_overlay", { on: settings.overlay }).catch(() => {}); setTimeout(pushOverlay, 300); }
+  if (changed.includes("overlay")) setTimeout(pushOverlay, 300);
   if (changed.includes("miniStyle")) resizeMini();
   if (changed.some((k) => k.startsWith("ov"))) pushOverlayStyle();
-  if (changed.includes("closeToTray")) invoke("set_close_to_tray", { on: settings.closeToTray }).catch(() => {});
   if (changed.includes("hideSpotify")) invoke("set_hide_spotify", { on: settings.hideSpotify }).catch(() => {});
   if (changed.includes("builtIn")) {
     if (settings.builtIn) { sdk.failed = false; startBuiltInPlayer(); }
@@ -2218,16 +2262,8 @@ async function showAudioStatus() {
 function bindUI() {
   $("btnMin").addEventListener("click", () => appWindow.minimize());
   $("btnMax").addEventListener("click", () => appWindow.toggleMaximize());
-  $("btnClose").addEventListener("click", () => {
-    if (settings.closeToTray && !trayToastShown) {
-      // explain once where the app went
-      trayToastShown = true; store.set("trayToastShown", true);
-      toast("Sonquell is still running in the system tray");
-      setTimeout(() => appWindow.close(), 1200);
-      return;
-    }
-    appWindow.close();
-  });
+  // closing quits Sonquell (and brings back a hidden Spotify window)
+  $("btnClose").addEventListener("click", () => invoke("quit_app").catch(() => appWindow.close()));
 
   $("btnPlay").addEventListener("click", togglePlay);
   $("btnLyrics").addEventListener("click", toggleLyrics);
@@ -2244,11 +2280,6 @@ function bindUI() {
   $("btnRepeat").addEventListener("click", cycleRepeat);
   $("btnMini").addEventListener("click", toggleMini);
   $("btnMute").addEventListener("click", toggleMute);
-  invoke("get_autostart").then((on) => ($("optAutostart").checked = !!on)).catch(() => {});
-  $("optAutostart").addEventListener("change", async () => {
-    try { $("optAutostart").checked = await invoke("set_autostart", { on: $("optAutostart").checked }); }
-    catch (e) { toast("Couldn't change startup setting: " + String(e).slice(0, 80)); $("optAutostart").checked = !$("optAutostart").checked; }
-  });
   $("btnJam").addEventListener("click", () => switchTab("party"));
   $("btnJoinJam").addEventListener("click", () => { if (!$("btnJoinJam").onclick) joinJam(); });
   $("btnCloseJam").addEventListener("click", () => { closeJamModal(); finishJam(); });
@@ -2257,7 +2288,7 @@ function bindUI() {
   $("btnLike").addEventListener("click", () => toggleLike());
   $("btnAdd").addEventListener("click", (e) => { e.stopPropagation(); openAddMenu(); });
   // keep the queue fresh while it's on screen
-  setInterval(() => { if (!document.hidden && (view.tab === "queue" || view.tab === "party")) refreshQueueSoon(0); }, 30000);
+  setInterval(() => { if (!isHidden() && (view.tab === "queue" || view.tab === "party")) refreshQueueSoon(0); }, 30000);
   $("addMenu").addEventListener("click", (e) => e.stopPropagation());
   $("btnNewPl").addEventListener("click", createPlaylistAndAdd);
   $("newPlName").addEventListener("keydown", (e) => { if (e.key === "Enter") createPlaylistAndAdd(); });
@@ -2286,24 +2317,22 @@ function bindUI() {
     if (e.code === "ArrowRight" && e.ctrlKey) skip(1);
     if (e.code === "ArrowLeft" && e.ctrlKey) skip(-1);
   });
-  document.addEventListener("visibilitychange", applyAppearance);
-  listen("app-focus", (e) => { if (appFocused !== !!e.payload) { appFocused = !!e.payload; applyAppearance(); } });
-  addEventListener("focus", () => { appFocused = true; applyAppearance(); });
-  addEventListener("blur", () => { appFocused = false; applyAppearance(); });
+  document.addEventListener("visibilitychange", () => { applyAppearance(); wakePoll(); });
+  // Windows and the page both report focus; only react when it actually changes
+  const setFocused = (on) => { if (appFocused === on) return; appFocused = on; applyAppearance(); if (on) wakePoll(); };
+  listen("app-focus", (e) => setFocused(!!e.payload));
+  listen("app-minimized", (e) => { minimized = !!e.payload; applyAppearance(); if (!minimized) wakePoll(); });
+  addEventListener("focus", () => setFocused(true));
+  addEventListener("blur", () => setFocused(false));
 }
 
 listen("spectrum", (e) => Viz.feed(e.payload));
-// startup: apply the Spotify-window and tray settings, and handle the tray menu
+addEventListener("vizgl-lost", () => applyAppearance()); // GPU reset: swap to the 2D look
+// startup: apply the Spotify-window setting
 invoke("set_hide_spotify", { on: settings.hideSpotify }).catch(() => {});
-invoke("set_close_to_tray", { on: settings.closeToTray }).catch(() => {});
-let trayToastShown = store.get("trayToastShown", false);
-listen("tray-action", (e) => {
-  if (e.payload === "playpause") togglePlay();
-  if (e.payload === "next") skip(1);
-  if (e.payload === "prev") skip(-1);
-});
+delete settings.closeToTray; // the tray is gone
 addEventListener("resize", moveTabIndicator);
-// startup animation (not when Sonquell starts hidden in the tray with Windows)
+// startup animation
 if (settings.splash && !document.hidden) Splash.play();
 bindUI();
 bindSettings();
