@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.14": [
+    "Uses about half as many Spotify requests, so you and friends on the same Client ID hit \"rate limit\" errors much less. Song changes still show up right away",
+  ],
   "0.5.13": [
     "Sonquell now notices on its own when you're in a friend's Jam (even if you joined from Spotify), and remembers it after a restart",
   ],
@@ -693,8 +696,15 @@ async function poll() {
   } catch {}
   renderPlayer();
   pushOverlay();
-  // ~3s while playing (the progress bar fills the gaps itself), slower when idle or hidden
-  let delay = document.hidden && !overlayLive ? 15000 : player.playing ? 3000 : 6000;
+  // Every Sonquell on the same Client ID shares one Spotify request limit, so ask as little as
+  // possible: the progress bar fills the gaps itself, and a check is timed for the end of the song
+  // so the next one still shows up right away.
+  let delay = document.hidden && !overlayLive ? 20000 : !player.playing ? 10000 : appFocused || overlayLive ? 5000 : 9000;
+  if (player.playing && player.duration) {
+    const left = player.duration - currentProgress();
+    if (left > 0) delay = Math.min(delay, left + 600);
+  }
+  delay += Math.random() * 600; // spread friends' requests out a little
   if (Date.now() < rateLimitedUntil) delay = Math.max(delay, rateLimitedUntil - Date.now() + 500);
   clearTimeout(pollTimer);
   pollTimer = setTimeout(poll, delay);
@@ -2197,7 +2207,7 @@ function bindUI() {
   $("btnLike").addEventListener("click", () => toggleLike());
   $("btnAdd").addEventListener("click", (e) => { e.stopPropagation(); openAddMenu(); });
   // keep the queue fresh while it's on screen
-  setInterval(() => { if (!document.hidden && (view.tab === "queue" || view.tab === "party")) refreshQueueSoon(0); }, 20000);
+  setInterval(() => { if (!document.hidden && (view.tab === "queue" || view.tab === "party")) refreshQueueSoon(0); }, 30000);
   $("addMenu").addEventListener("click", (e) => e.stopPropagation());
   $("btnNewPl").addEventListener("click", createPlaylistAndAdd);
   $("newPlName").addEventListener("keydown", (e) => { if (e.key === "Enter") createPlaylistAndAdd(); });
