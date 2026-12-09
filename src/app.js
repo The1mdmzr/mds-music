@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.6.1": [
+    "Back to how 0.5.14 worked (the no-login mode from 0.6.0 is removed)",
+  ],
   "0.5.14": [
     "Uses about half as many Spotify requests, so you and friends on the same Client ID hit \"rate limit\" errors much less. Song changes still show up right away",
   ],
