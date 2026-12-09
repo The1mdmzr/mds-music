@@ -3,6 +3,7 @@
 
 mod audio;
 mod overlay;
+mod media;
 #[cfg(windows)]
 mod spotify_window;
 
@@ -49,6 +50,18 @@ fn fullscreen_app_running() -> bool {
     {
         false
     }
+}
+
+/// What Spotify on this PC is playing, read from Windows (no Spotify login needed).
+#[tauri::command(async)]
+fn media_state() -> Option<serde_json::Value> {
+    media::state()
+}
+
+/// play/pause/next/prev/seek/shuffle/repeat through Windows' media controls.
+#[tauri::command(async)]
+fn media_control(action: String, value: Option<f64>) -> bool {
+    media::control(action, value.unwrap_or(0.0))
 }
 
 #[tauri::command]
@@ -591,7 +604,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, fullscreen_app_running, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, media_state, media_control, fullscreen_app_running, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, set_close_to_tray, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, set_autostart, get_autostart])
         .build(tauri::generate_context!())
         .expect("error while running Sonquell")
         .run(|_app, event| {

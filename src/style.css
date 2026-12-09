@@ -820,3 +820,7 @@ body.mini-bar .cover.empty { border-radius: 7px; }
   .tab { padding: 6px 4px; }
   .tab.active span { max-width: 0; opacity: 0; }
 }
+
+/* following Spotify through Windows: no volume/like/add (those need a login) */
+body.local #volume, body.local #volPct, body.local #btnMute, body.local #btnLike, body.local #btnAdd { display: none !important; }
+.nologin p { color: var(--sub); margin: 6px 0 10px; }
