@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.6.6": [
+    "Rate limit fix: asks Spotify for its real wait on the exact request it refused, and the connection check now shows what Spotify said",
+  ],
   "0.6.5": [
     "Sonquell uses a new Spotify app, so everyone needs to log in again once (Settings > Account)",
   ],
@@ -354,6 +357,7 @@ function showTerms(viewOnly = false) {
 // Spotify limits how many requests an app makes. On a 429 every call pauses for as long as Spotify asks.
 // The wait is saved, so reopening Sonquell doesn't ask again (and extend the block) before it's over.
 let rateLimitedUntil = store.get("rateLimitedUntil", 0), rateToastShown = 0, waitProbedAt = 0;
+let lastLimitInfo = store.get("lastLimitInfo", null); // what Spotify said the last time it refused
 function fmtWait(secs) {
   if (secs > 5400) { const h = Math.floor(secs / 3600), m = Math.ceil((secs % 3600) / 60); return m ? `${h} h ${m} min` : `${h} h`; }
   return secs > 90 ? Math.ceil(secs / 60) + " min" : secs + "s";
@@ -378,7 +382,13 @@ async function api(path, { method = "GET", query, body } = {}, retried = false) 
     // the page can't see Spotify's real wait, so ask the Rust side for it (at most once a minute)
     if (!wait && Date.now() - waitProbedAt > 60000) {
       waitProbedAt = Date.now();
-      wait = Number(await invoke("spotify_wait", { token: headers.Authorization.slice(7) }).catch(() => 0)) || 0;
+      try {
+        // same request again from the Rust side, which can read Spotify's wait time and reason
+        const probe = JSON.parse(await invoke("spotify_wait", { token: headers.Authorization.slice(7), path: url.pathname.replace(/^\/v1/, "") + url.search }));
+        wait = Number(probe.wait) || 0;
+        lastLimitInfo = probe;
+        store.set("lastLimitInfo", { ...probe, at: Date.now() });
+      } catch {}
     }
     wait = Math.max(5, wait || 60);
     rateLimitedUntil = Date.now() + wait * 1000;
@@ -420,6 +430,11 @@ async function runDiagnostics() {
   };
   if (!auth) { add(false, "Not logged in"); return; }
   add(null, "Client ID", settings.clientId.slice(0, 6) + "…");
+  if (lastLimitInfo) {
+    const mins = lastLimitInfo.at ? Math.round((Date.now() - lastLimitInfo.at) / 60000) : "?";
+    add(null, "Last Spotify refusal", `${mins} min ago · status ${lastLimitInfo.status} · wait ${lastLimitInfo.wait ?? "not given"} · ${String(lastLimitInfo.body || "").replace(/\s+/g, " ").slice(0, 200) || "no message"}`);
+  }
+  if (Date.now() < rateLimitedUntil) add(false, "Paused for Spotify's limit", fmtWait(Math.ceil((rateLimitedUntil - Date.now()) / 1000)) + " left");
   add(null, "Permissions granted", auth.scope ? auth.scope.split(" ").length + " (" + (auth.scope.includes("streaming") ? "incl. streaming" : "no streaming") + ")" : "unknown, log in again");
   const tests = [
     ["Account", "/me", (j) => `${j.display_name || "?"} · ${j.product || "product hidden"} · ${j.country || "?"}`],

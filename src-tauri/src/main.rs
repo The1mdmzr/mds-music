@@ -297,17 +297,26 @@ fn resolve_jam(url: String) -> Result<String, String> {
     find_session(&body).ok_or_else(|| "That link isn't a Jam".to_string())
 }
 
-/// Spotify hides its Retry-After header from the page, so the page could only guess how long a
-/// rate limit lasts. This asks once from here, where the header is readable, and returns the
-/// real wait in seconds (0 if not limited right now, None if it couldn't tell).
+/// Spotify hides its Retry-After header (and sometimes the reason) from the page. This repeats the
+/// request that was refused from here, where everything is readable, and returns
+/// {"status":..,"wait":seconds or null,"body":"first part of Spotify's answer"}.
 #[tauri::command(async)]
-fn spotify_wait(token: String) -> Option<u64> {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
-    match agent.get("https://api.spotify.com/v1/me").set("Authorization", &format!("Bearer {token}")).call() {
-        Ok(_) => Some(0),
-        Err(ureq::Error::Status(429, r)) => r.header("Retry-After").and_then(|v| v.trim().parse().ok()),
-        Err(_) => None,
+fn spotify_wait(token: String, path: String) -> String {
+    if !path.starts_with('/') || path.contains("..") {
+        return "{}".into();
     }
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
+    let url = format!("https://api.spotify.com/v1{path}");
+    let (status, wait, body) = match agent.get(&url).set("Authorization", &format!("Bearer {token}")).call() {
+        Ok(r) => (r.status(), None, String::new()),
+        Err(ureq::Error::Status(code, r)) => {
+            let wait = r.header("Retry-After").and_then(|v| v.trim().parse::<u64>().ok());
+            (code, wait, r.into_string().unwrap_or_default())
+        }
+        Err(e) => (0, None, e.to_string()),
+    };
+    let body: String = body.chars().take(300).collect();
+    serde_json::json!({ "status": status, "wait": wait, "body": body }).to_string()
 }
 
 // ---------------- updates (signed, from GitHub Releases) ----------------
