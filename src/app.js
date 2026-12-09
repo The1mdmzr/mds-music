@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.5.13": [
+    "Sonquell now notices on its own when you're in a friend's Jam (even if you joined from Spotify), and remembers it after a restart",
+  ],
   "0.5.12": [
     "Fixed: adding songs while you're a guest in a friend's Jam silently did nothing. Sonquell now knows you're a guest and sends the song to Spotify so you can add it there",
     "Party tab shows when you're in a friend's Jam, with an \"I left the Jam\" button",
@@ -1446,6 +1449,8 @@ async function addToQueue(track) {
         if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(600);
         return;
       }
+      // Spotify said OK but dropped it: that's what happens in a friend's Jam
+      setJamGuest(true);
     } catch {}
   }
   // Spotify only lets its own app add songs to a Jam you joined (and needs it on Free), so hand off to Spotify
