@@ -37,6 +37,11 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.6.2": [
+    "Your Spotify login is now stored encrypted by Windows",
+    "Added a user agreement and privacy policy (Settings > Backup > Terms and privacy). You'll be asked to agree once",
+    "Recently played from search now clears after a day, and logging out removes your Spotify info from Sonquell",
+  ],
   "0.6.1": [
     "Back to how 0.5.14 worked (the no-login mode from 0.6.0 is removed)",
   ],
@@ -187,7 +192,22 @@ const SECTION_DEFAULTS = {
 };
 const hexToRgb = (h) => { const n = parseInt(String(h).replace("#", ""), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 saveSettings();
-let auth = store.get("auth", null); // { access, refresh, expires }
+let auth = null; // { access, refresh, expires } — loaded encrypted from disk at startup (initAuth)
+// The login is kept encrypted by Windows (Spotify's terms require tokens encrypted at rest).
+async function saveAuth() {
+  try { await invoke("secure_save", { name: "auth", value: JSON.stringify(auth) }); store.del("auth"); }
+  catch { /* not on Windows / dev preview: fall back to normal storage */ store.set("auth", auth); }
+}
+async function initAuth() {
+  try {
+    const saved = await invoke("secure_load", { name: "auth" });
+    if (saved) auth = JSON.parse(saved);
+  } catch {}
+  // move a login saved by an older version into the encrypted file
+  const old = store.get("auth", null);
+  if (!auth && old) { auth = old; await saveAuth(); }
+  else if (old) store.del("auth");
+}
 
 // ---------- toast ----------
 let toastTimer;
@@ -211,6 +231,7 @@ const b64url = (bytes) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 async function login() {
+  if (!termsAccepted()) return showTerms();
   if (!settings.clientId) { toast("Paste your Client ID first"); $("clientId").focus(); return; }
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(64)));
   const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
@@ -264,7 +285,7 @@ async function tokenRequest(params) {
     scope: j.scope || auth?.scope || "",
     expires: Date.now() + (j.expires_in - 60) * 1000,
   };
-  store.set("auth", auth);
+  await saveAuth();
 }
 
 let refreshing = null;
@@ -284,7 +305,20 @@ function logout() {
   auth = null;
   me = null;
   store.del("auth");
+  invoke("secure_delete", { name: "auth" }).catch(() => {});
+  // remove Spotify info kept from this account (Spotify's terms: delete on disconnect)
+  recents.tracks = []; store.set("recents", recents);
+  likedCache.clear();
   renderAccount();
+}
+
+// ---------- user agreement + privacy policy (required by Spotify's Developer Terms) ----------
+const TERMS_VERSION = 1;
+const termsAccepted = () => store.get("termsAccepted", 0) >= TERMS_VERSION;
+function showTerms(viewOnly = false) {
+  const m = $("termsModal");
+  m.classList.toggle("view-only", viewOnly || termsAccepted());
+  m.classList.add("open");
 }
 
 // ---------- API ----------
@@ -1237,6 +1271,14 @@ function syncFullLyrics(pos) {
 
 // ---------- recent searches ----------
 const recents = Object.assign({ queries: [], tracks: [] }, store.get("recents", {}));
+// Spotify's terms don't allow keeping song info for long, so recently played from search clears after a day
+const RECENT_TTL = 24 * 3600 * 1000;
+function pruneRecents() {
+  const before = recents.tracks.length;
+  recents.tracks = recents.tracks.filter((t) => t.at && Date.now() - t.at < RECENT_TTL);
+  if (recents.tracks.length !== before) store.set("recents", recents);
+}
+pruneRecents();
 function remember(query, track) {
   if (query) recents.queries = [query, ...recents.queries.filter((q) => q.toLowerCase() !== query.toLowerCase())].slice(0, 8);
   if (track) {
@@ -1244,6 +1286,7 @@ function remember(query, track) {
       uri: track.uri, name: track.name, type: "track", duration_ms: track.duration_ms,
       artists: (track.artists || []).map((a) => ({ name: a.name })),
       album: { images: [{ url: bestImage(track.album?.images, 64), width: 64 }] },
+      at: Date.now(),
     };
     recents.tracks = [slim, ...recents.tracks.filter((t) => t.uri !== track.uri)].slice(0, 20);
   }
@@ -1266,6 +1309,7 @@ function sectionTitle(text, actionText, action) {
 }
 
 function renderRecents() {
+  pruneRecents();
   clearList();
   if (!recents.queries.length && !recents.tracks.length) { setFoot("Search for a song or artist"); return; }
   setFoot("");
@@ -2143,6 +2187,10 @@ function bindSettings() {
     setTimeout(() => { delete $("btnResetAll").dataset.armed; $("btnResetAll").textContent = "Reset all"; }, 4000);
   });
   $("btnExport").addEventListener("click", exportSettings);
+  $("btnTermsAgree").addEventListener("click", () => { store.set("termsAccepted", TERMS_VERSION); $("termsModal").classList.remove("open"); toast("Thanks. You can log in from Settings > Account"); });
+  $("btnTermsClose").addEventListener("click", () => { if (termsAccepted()) $("termsModal").classList.remove("open"); else toast("Sonquell needs you to agree before it can be used"); });
+  $("btnTermsDecline").addEventListener("click", () => invoke("quit_app").catch(() => {}));
+  $("btnShowTerms").addEventListener("click", () => showTerms(true));
   $("btnRemoveAccess").addEventListener("click", () => invoke("open_spotify_link", { url: "https://www.spotify.com/account/apps/" }).catch((e) => toast(String(e))));
   $("btnOpenInSpotify").addEventListener("click", () => {
     if (!player.item?.uri) return toast("Nothing playing");
@@ -2155,7 +2203,6 @@ function bindSettings() {
     if (e.key !== "Escape") return;
     if (vizFull) setVizFull(false); else close();
   });
-  if (!auth) open();
 }
 
 async function showAudioStatus() {
@@ -2275,4 +2322,10 @@ invoke("app_version").then((v) => {
 // check shortly after start, then every 6 hours
 setTimeout(() => checkForUpdate({ startup: true }), 8000);
 setInterval(() => checkForUpdate(), 6 * 3600 * 1000);
-if (auth) onLoggedIn(); else switchTab("search");
+// terms first, then load the encrypted login
+if (!termsAccepted()) showTerms();
+initAuth().then(() => {
+  renderAccount();
+  if (auth) onLoggedIn();
+  else { switchTab("search"); $("settings").classList.add("open"); }
+});

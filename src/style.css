@@ -820,3 +820,20 @@ body.mini-bar .cover.empty { border-radius: 7px; }
   .tab { padding: 6px 4px; }
   .tab.active span { max-width: 0; opacity: 0; }
 }
+
+/* ---------- user agreement ---------- */
+#termsModal { z-index: 150; }
+.terms-modal { width: min(640px, 92vw); max-height: 86vh; display: flex; flex-direction: column; }
+.terms-modal .modal-head { display: flex; align-items: center; justify-content: space-between; }
+.terms-modal .modal-head h2 { margin: 0; font-size: 18px; }
+.terms-body { overflow-y: auto; margin: 12px 0; padding-right: 8px; font-size: 13px; line-height: 1.55; color: var(--sub); user-select: text; }
+.terms-body h4 { color: var(--text); margin: 14px 0 6px; font-size: 14px; }
+.terms-body b { color: var(--text); }
+.terms-body ol { padding-left: 18px; margin: 6px 0; }
+.terms-body li { margin-bottom: 6px; }
+.terms-body::-webkit-scrollbar { width: 6px; }
+.terms-body::-webkit-scrollbar-thumb { background: var(--track); border-radius: 6px; }
+.terms-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.pill.primary { background: var(--text); color: var(--page, #111); }
+#termsModal.view-only .terms-actions { display: none; }
+#termsModal:not(.view-only) #btnTermsClose { display: none; }

@@ -335,6 +335,10 @@
             <div class="set-row"><div><b>Import settings</b><span>Paste a code from a friend</span></div></div>
             <div class="party-row"><input id="importCode" placeholder="SONQUELL-..." spellcheck="false" autocomplete="off" /><button class="pill" id="btnImport">Import</button></div>
           </div>
+          <div class="set-item set-row" data-k="terms privacy policy agreement legal">
+            <div><b>Terms and privacy</b><span>The user agreement and privacy policy</span></div>
+            <button class="pill" id="btnShowTerms">View</button>
+          </div>
           <div class="set-item set-row" data-k="reset all default">
             <div><b>Reset everything</b><span>Puts every setting back to default. You stay logged in</span></div>
             <button class="pill danger" id="btnResetAll">Reset all</button>
@@ -342,6 +346,40 @@
         </section>
         <p class="legal">Sonquell is a free, personal app. It is not made by, affiliated with, or endorsed by Spotify. Songs, artwork and info come from Spotify, and playback happens in the Spotify app.</p>
         <div class="set-empty" id="setEmpty" hidden>No settings match that search</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="termsModal">
+    <div class="modal panel terms-modal">
+      <div class="modal-head"><h2>Before you use Sonquell</h2><button class="icon-btn" id="btnTermsClose" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button></div>
+      <div class="terms-body">
+<h4>User agreement</h4>
+<p>Sonquell is a free, personal app made by MD. It is not made by, affiliated with, or endorsed by Spotify. By using Sonquell you agree to the following:</p>
+<ol>
+<li><b>No warranties.</b> Sonquell is provided "as is". MD makes no warranties or promises on behalf of Spotify, and disclaims all implied warranties for the Spotify Platform, the Spotify Service and Spotify Content, including merchantability, fitness for a particular purpose and non-infringement.</li>
+<li><b>No modifying Spotify.</b> You may not modify, or create derivative works based on, the Spotify Platform, the Spotify Service or Spotify Content.</li>
+<li><b>No reverse engineering.</b> You may not decompile, reverse-engineer, disassemble or otherwise reduce the Spotify Platform, the Spotify Service or Spotify Content to source code or any other human-readable form, to the fullest extent the law allows.</li>
+<li><b>Responsibility.</b> MD is responsible for Sonquell. Spotify and other third parties have no liability for it.</li>
+<li><b>Spotify can enforce this.</b> Spotify is a third-party beneficiary of this agreement and may enforce it directly.</li>
+<li>You also agree to follow Spotify's own Terms of Use while using Spotify through Sonquell.</li>
+</ol>
+<h4>Privacy policy</h4>
+<p>Your use of Sonquell, and any information it handles, is covered by this privacy policy.</p>
+<p><b>What Sonquell uses.</b> When you log in, Spotify shares your profile name and picture, what you're playing, your playlists, liked songs, recently played songs and queue, only so Sonquell can show them to you and control playback.</p>
+<p><b>Where it's kept.</b> Everything stays on your PC. Sonquell has no servers and never sends your information to MD or anyone else. Your Spotify login is stored encrypted by Windows. Recent searches stay on your PC, and songs you played from search are cleared after a day.</p>
+<p><b>Who Sonquell talks to.</b>
+<br>Spotify, to show your music and control playback.
+<br>LRCLIB (lrclib.net), which gets the song name, artist, album and length to find lyrics.
+<br>GitHub, to check for and download Sonquell updates.
+<br>The stream overlay is only reachable from your own PC.</p>
+<p><b>Cookies.</b> Sonquell doesn't use cookies for tracking, and it doesn't let any third party place cookies to follow your browsing. Spotify's login page may use its own cookies, which you can manage in your browser settings.</p>
+<p><b>Disconnecting.</b> Log out in Settings &gt; Account, or use "Remove access" there to remove Sonquell from your Spotify account completely. Logging out deletes your login and the Spotify info Sonquell kept on your PC right away.</p>
+<p><b>Questions.</b> Contact MD through Sonquell's GitHub page: github.com/The1mdmzr/mds-music (Issues).</p>
+      </div>
+      <div class="terms-actions">
+        <button class="pill" id="btnTermsDecline">Don't agree (quit)</button>
+        <button class="pill primary" id="btnTermsAgree">I agree</button>
       </div>
     </div>
   </div>
