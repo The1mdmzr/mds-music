@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.6.4": [
+    "When Spotify's rate limit hits, Sonquell now shows Spotify's real wait time and stays quiet until it's over, even if you restart it, instead of retrying every 30 seconds",
+  ],
   "0.6.3": [
     "No more tray icon: the close button quits Sonquell, minimize goes to the taskbar. \"Start with Windows\" is removed",
     "Stops asking Spotify anything while minimized with nothing playing, so it stops eating the shared request limit",
@@ -334,10 +337,15 @@ function showTerms(viewOnly = false) {
 
 // ---------- API ----------
 // Spotify limits how many requests an app makes. On a 429 every call pauses for as long as Spotify asks.
-let rateLimitedUntil = 0, rateToastShown = 0;
+// The wait is saved, so reopening Sonquell doesn't ask again (and extend the block) before it's over.
+let rateLimitedUntil = store.get("rateLimitedUntil", 0), rateToastShown = 0, waitProbedAt = 0;
+function fmtWait(secs) {
+  if (secs > 5400) { const h = Math.floor(secs / 3600), m = Math.ceil((secs % 3600) / 60); return m ? `${h} h ${m} min` : `${h} h`; }
+  return secs > 90 ? Math.ceil(secs / 60) + " min" : secs + "s";
+}
 function rateLimitError() {
   const secs = Math.ceil((rateLimitedUntil - Date.now()) / 1000);
-  const err = new Error(`Spotify rate limit hit, try again in ${secs > 90 ? Math.ceil(secs / 60) + " min" : secs + "s"}`);
+  const err = new Error(`Spotify rate limit hit, try again in ${fmtWait(secs)}`);
   err.status = 429;
   return err;
 }
@@ -351,8 +359,15 @@ async function api(path, { method = "GET", query, body } = {}, retried = false) 
 
   if (r.status === 401 && !retried && auth) { auth.expires = 0; return api(path, { method, query, body }, true); }
   if (r.status === 429) {
-    const wait = Math.max(5, Number(r.headers.get("Retry-After")) || 30);
+    let wait = Number(r.headers.get("Retry-After")) || 0;
+    // the page can't see Spotify's real wait, so ask the Rust side for it (at most once a minute)
+    if (!wait && Date.now() - waitProbedAt > 60000) {
+      waitProbedAt = Date.now();
+      wait = Number(await invoke("spotify_wait", { token: headers.Authorization.slice(7) }).catch(() => 0)) || 0;
+    }
+    wait = Math.max(5, wait || 60);
     rateLimitedUntil = Date.now() + wait * 1000;
+    store.set("rateLimitedUntil", rateLimitedUntil);
     const err = rateLimitError();
     if (Date.now() - rateToastShown > 20000) { rateToastShown = Date.now(); toast(err.message); }
     throw err;
@@ -2355,6 +2370,7 @@ setInterval(() => checkForUpdate(), 6 * 3600 * 1000);
 if (!termsAccepted()) showTerms();
 initAuth().then(() => {
   renderAccount();
+  if (auth && Date.now() < rateLimitedUntil) toast(rateLimitError().message);
   if (auth) onLoggedIn();
   else { switchTab("search"); $("settings").classList.add("open"); }
 });

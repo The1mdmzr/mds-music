@@ -297,6 +297,19 @@ fn resolve_jam(url: String) -> Result<String, String> {
     find_session(&body).ok_or_else(|| "That link isn't a Jam".to_string())
 }
 
+/// Spotify hides its Retry-After header from the page, so the page could only guess how long a
+/// rate limit lasts. This asks once from here, where the header is readable, and returns the
+/// real wait in seconds (0 if not limited right now, None if it couldn't tell).
+#[tauri::command(async)]
+fn spotify_wait(token: String) -> Option<u64> {
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
+    match agent.get("https://api.spotify.com/v1/me").set("Authorization", &format!("Bearer {token}")).call() {
+        Ok(_) => Some(0),
+        Err(ureq::Error::Status(429, r)) => r.header("Retry-After").and_then(|v| v.trim().parse().ok()),
+        Err(_) => None,
+    }
+}
+
 // ---------------- updates (signed, from GitHub Releases) ----------------
 
 #[derive(serde::Serialize)]
@@ -569,7 +582,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, secure::secure_save, secure::secure_load, secure::secure_delete, fullscreen_app_running, quit_app, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, secure::secure_save, secure::secure_load, secure::secure_delete, fullscreen_app_running, quit_app, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, spotify_wait])
         .build(tauri::generate_context!())
         .expect("error while running Sonquell")
         .run(|_app, event| {
