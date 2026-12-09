@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.6.5": [
+    "Sonquell uses a new Spotify app, so everyone needs to log in again once (Settings > Account)",
+  ],
   "0.6.4": [
     "When Spotify's rate limit hits, Sonquell now shows Spotify's real wait time and stays quiet until it's over, even if you restart it, instead of retrying every 30 seconds",
   ],
@@ -180,7 +183,9 @@ const CHANGELOG = {
   ],
 };
 
-const SHARED_CLIENT_ID = "e00e1e4f136e47569601afd3c9d04cde"; // Md's own app (5 people)
+const SHARED_CLIENT_ID = "9ca2dfa6f8784173983429d356f88b5d"; // Md's own app (5 people)
+// the old shared app, retired in 0.6.5 so copies that never updated stop using up the request limit
+const OLD_SHARED_IDS = ["e00e1e4f136e47569601afd3c9d04cde"];
 const DOWNLOAD_URL = "https://github.com/The1mdmzr/mds-music/releases/latest";
 const settings = Object.assign(
   { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, autoUpdate: true, freeMode: false,
@@ -190,6 +195,8 @@ const settings = Object.assign(
   store.get("settings", {})
 );
 if ((settings.v || 0) < 2) { settings.builtIn = false; settings.v = 2; }
+let movedApp = false;
+if (OLD_SHARED_IDS.includes(settings.clientId)) { settings.clientId = SHARED_CLIENT_ID; movedApp = true; store.set("settings", settings); }
 if (["mirror", "line", "terrain", "retro"].includes(settings.vizStyle)) settings.vizStyle = "bars";
 if (["toxic", "ember", "ocean", "mono"].includes(settings.vizColors)) settings.vizColors = "album";
 const saveSettings = () => store.set("settings", settings);
@@ -217,6 +224,14 @@ async function initAuth() {
   const old = store.get("auth", null);
   if (!auth && old) { auth = old; await saveAuth(); }
   else if (old) store.del("auth");
+  // switched to the new shared app: the old login (and old rate-limit wait) belong to the old one
+  if (movedApp) {
+    auth = null;
+    store.del("auth");
+    await invoke("secure_delete", { name: "auth" }).catch(() => {});
+    rateLimitedUntil = 0; store.del("rateLimitedUntil");
+    setTimeout(() => toast("Sonquell moved to a new Spotify app. Log in again from Settings > Account"), 1500);
+  }
 }
 
 // ---------- toast ----------
