@@ -54,6 +54,7 @@ fn fullscreen_app_running() -> bool {
 
 #[tauri::command]
 fn quit_app(app: AppHandle) {
+    #[cfg(windows)]
     spotify_window::restore_all();
     app.exit(0);
 }
