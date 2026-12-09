@@ -37,12 +37,6 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
-  "0.6.0": [
-    "No login needed: Sonquell now follows Spotify on this PC through Windows itself. Friends can just install it and go",
-    "Song info, cover, play/pause, skip, seek, shuffle and repeat all work without a Spotify login, on Free too, with no rate limit",
-    "Log in (Settings > Account) to also get search, playlists, liked songs and the queue",
-    "Logged in, Sonquell asks Spotify much less often, so the rate limit is hit far less",
-  ],
   "0.5.14": [
     "Uses about half as many Spotify requests, so you and friends on the same Client ID hit \"rate limit\" errors much less. Song changes still show up right away",
   ],
@@ -679,7 +673,7 @@ const player = { item: null, playing: false, progress: 0, duration: 0, at: perfo
 let pollTimer = null;
 
 async function poll() {
-  if (!auth || (settings.freeMode && local)) return;
+  if (!auth) return;
   try {
     const p = await api("/me/player");
     if (!p) {
@@ -706,7 +700,6 @@ async function poll() {
   // possible: the progress bar fills the gaps itself, and a check is timed for the end of the song
   // so the next one still shows up right away.
   let delay = document.hidden && !overlayLive ? 20000 : !player.playing ? 10000 : appFocused || overlayLive ? 5000 : 9000;
-  if (local) delay = Math.max(delay, 15000); // Windows tells us about song changes on this PC
   if (player.playing && player.duration) {
     const left = player.duration - currentProgress();
     if (left > 0) delay = Math.min(delay, left + 600);
@@ -715,49 +708,6 @@ async function poll() {
   if (Date.now() < rateLimitedUntil) delay = Math.max(delay, rateLimitedUntil - Date.now() + 500);
   clearTimeout(pollTimer);
   pollTimer = setTimeout(poll, delay);
-}
-
-// ---------- Spotify on this PC, read through Windows (no login, no rate limit) ----------
-let local = null;            // last state from Windows, or null if Spotify isn't playing anything here
-let localKey = "";
-// Sonquell runs from Windows' media info when there's no login, on Free, or while Spotify's limit is hit.
-const localMode = () => !!local && (!auth || settings.freeMode || Date.now() < rateLimitedUntil);
-async function localPoll() {
-  let st = null;
-  try { st = await invoke("media_state"); } catch {}
-  local = st || null;
-  document.body.classList.toggle("local", localMode());
-  if (local) {
-    const key = `${local.title}|${local.artist}|${local.album}`;
-    if (localMode()) {
-      player.playing = local.playing;
-      player.progress = local.position; player.at = performance.now();
-      player.duration = local.duration || player.duration;
-      player.shuffle = local.shuffle; player.repeat = local.repeat;
-      player.deviceName = "this PC";
-      if (key !== localKey || !player.item) {
-        localKey = key;
-        setTrack({
-          uri: "local:" + key, name: local.title, duration_ms: local.duration,
-          artists: local.artist.split(", ").map((name) => ({ name })),
-          album: { name: local.album, images: local.art ? [{ url: local.art, width: 300, height: 300 }] : [] },
-        });
-      }
-      renderPlayer();
-      pushOverlay();
-    } else if (key !== localKey) {
-      // logged in: Windows tells us right away when the song changes, so ask Spotify then
-      // instead of checking every few seconds
-      if (localKey) setTimeout(poll, 300);
-      localKey = key;
-    }
-  }
-  setTimeout(localPoll, document.hidden && !overlayLive ? 4000 : 1000);
-}
-async function localControl(action, value = 0) {
-  const ok = await invoke("media_control", { action, value }).catch(() => false);
-  setTimeout(localPoll, 250);
-  return ok;
 }
 
 function artistsOf(track) { return (track.artists || []).map((a) => a.name).join(", "); }
@@ -823,7 +773,6 @@ async function openDevices(ev) {
   ev.stopPropagation();
   const menu = $("deviceMenu");
   if (menu.classList.contains("open")) return menu.classList.remove("open");
-  if (!auth) { menu.classList.remove("open"); return toast("Log in (Settings > Account) to switch devices"); }
   if (settings.freeMode) return needsPremium("Switching devices");
   menu.replaceChildren(Object.assign(document.createElement("div"), { className: "pop-title", textContent: "Play on" }));
   menu.classList.add("open");
@@ -958,7 +907,6 @@ function renderModes() {
 }
 
 async function toggleShuffle() {
-  if (localMode()) { player.shuffle = !player.shuffle; renderModes(); return localControl("shuffle", player.shuffle ? 1 : 0); }
   if (settings.freeMode) return needsPremium("Shuffle from here");
   const next = !player.shuffle;
   player.shuffle = next; renderModes();
@@ -968,11 +916,6 @@ async function toggleShuffle() {
 }
 
 async function cycleRepeat() {
-  if (localMode()) {
-    const order = ["off", "context", "track"];
-    player.repeat = order[(order.indexOf(player.repeat || "off") + 1) % 3]; renderModes();
-    return localControl("repeat", order.indexOf(player.repeat));
-  }
   if (settings.freeMode) return needsPremium("Repeat from here");
   const order = ["off", "context", "track"];
   const prev = player.repeat || "off";
@@ -1066,7 +1009,6 @@ async function freePlay(body) {
 
 async function togglePlay() {
   lastUserAction = Date.now();
-  if (localMode()) { player.playing = !player.playing; renderPlayer(); return localControl("playpause"); }
   if (settings.freeMode) { player.playing = !player.playing; renderPlayer(); return mediaKey("playpause"); }
   try {
     if (player.playing) {
@@ -1086,7 +1028,6 @@ async function togglePlay() {
 
 async function skip(dir) {
   lastUserAction = Date.now();
-  if (localMode()) return localControl(dir > 0 ? "next" : "prev");
   if (settings.freeMode) return mediaKey(dir > 0 ? "next" : "prev");
   try { await api(dir > 0 ? "/me/player/next" : "/me/player/previous", { method: "POST" }); }
   catch (e) {
@@ -1114,7 +1055,6 @@ function bindSeek() {
     const ms = Math.round(pctAt(e) * player.duration);
     player.progress = ms; player.at = performance.now();
     seeking = false; bar.classList.remove("drag");
-    if (localMode()) { localControl("seek", ms); return; }
     if (settings.freeMode) { needsPremium("Jumping to a spot in the song"); setTimeout(poll, 300); return; }
     try { await api("/me/player/seek", { method: "PUT", query: { position_ms: ms } }); }
     catch (err) { if (isPremiumErr(err)) { enterFreeMode(); needsPremium("Jumping to a spot in the song"); } else toast(err.message); }
@@ -1361,7 +1301,7 @@ function renderLike() {
 }
 
 async function refreshLike(item) {
-  if (!item || !auth || item.uri.startsWith("local:") || likedCache.has(item.uri)) { renderLike(); return; }
+  if (!item || likedCache.has(item.uri)) { renderLike(); return; }
   try {
     const j = await api("/me/library/contains", { query: { uris: item.uri } });
     likedCache.set(item.uri, Array.isArray(j) && j[0] === true);
@@ -1970,32 +1910,6 @@ function moveTabIndicator() {
   $("tabInd").style.transform = `translateX(${active.offsetLeft}px)`;
 }
 
-// Without a login, Sonquell still plays along with Spotify on this PC. Search sends you into Spotify.
-function renderNoLogin(tab) {
-  clearList(); setFoot("");
-  $("searchBox").hidden = true;
-  const box = $("list");
-  const card = el("div", "party-card nologin");
-  card.append(el("h4", null, "No login needed"));
-  card.append(el("p", null, "Sonquell follows whatever Spotify is playing on this PC: visualizer, lyrics, controls, overlay and more."));
-  card.append(el("p", null, "Log in to also get search, playlists, liked songs and the queue here."));
-  const b = el("button", "pill", "Log in to Spotify");
-  b.addEventListener("click", () => { $("settings").classList.add("open"); });
-  card.append(b);
-  box.append(card);
-  if (tab === "search") {
-    const sc = el("div", "party-card");
-    sc.append(el("h4", null, "Search in Spotify"));
-    const row = el("div", "party-row");
-    const input = el("input"); input.placeholder = "Song, artist or album";
-    const go = el("button", "pill", "Search");
-    const run = () => { const q = input.value.trim(); if (q) invoke("open_spotify_link", { url: "spotify:search:" + encodeURIComponent(q) }).then(() => invoke("show_spotify")).catch((e) => toast(String(e))); };
-    go.addEventListener("click", run);
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
-    row.append(input, go); sc.append(row); box.append(sc);
-  }
-}
-
 function switchTab(tab) {
   view.tab = tab;
   view.playlist = null;
@@ -2005,7 +1919,7 @@ function switchTab(tab) {
   setTimeout(moveTabIndicator, 450); // labels animate open, so follow them
   $("searchBox").hidden = tab !== "search";
   $("listHeader").hidden = true;
-  if (!auth) { renderNoLogin(tab); return; }
+  if (!auth) { clearList(); setFoot("Log in from Settings to get started"); return; }
   if (tab === "search") runSearch();
   if (tab === "liked") loadLiked();
   if (tab === "playlists") loadPlaylists();
@@ -2229,7 +2143,6 @@ function bindSettings() {
   $("btnRemoveAccess").addEventListener("click", () => invoke("open_spotify_link", { url: "https://www.spotify.com/account/apps/" }).catch((e) => toast(String(e))));
   $("btnOpenInSpotify").addEventListener("click", () => {
     if (!player.item?.uri) return toast("Nothing playing");
-    if (player.item.uri.startsWith("local:")) return invoke("show_spotify").catch((e) => toast(String(e)));
     invoke("open_spotify_link", { url: `https://open.spotify.com/${player.item.uri.split(":")[1] || "track"}/${player.item.uri.split(":").pop()}` }).catch((e) => toast(String(e)));
   });
   $("btnImport").addEventListener("click", importSettings);
@@ -2239,7 +2152,7 @@ function bindSettings() {
     if (e.key !== "Escape") return;
     if (vizFull) setVizFull(false); else close();
   });
-  // no login needed to start: Sonquell follows Spotify on this PC through Windows
+  if (!auth) open();
 }
 
 async function showAudioStatus() {
@@ -2349,7 +2262,6 @@ applyAppearance();
 renderAccount();
 renderPlayer();
 tickProgress();
-localPoll();
 requestAnimationFrame(moveTabIndicator);
 invoke("app_version").then((v) => {
   $("appVersion").textContent = "v" + v;
