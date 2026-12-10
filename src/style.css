@@ -648,7 +648,11 @@ body.free .bar:hover .knob { transform: scale(0); }
 
 /* ---------- more people ---------- */
 .acct-buttons { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
-.people-modal { width: min(500px, 94vw); }
+.people-modal { width: min(500px, 94vw); max-height: 88vh; overflow-y: auto; }
+.pp-rescue { margin: 10px 0 6px; padding: 14px 16px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 18%, var(--field)); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.pp-rescue-big { font-size: 20px; font-weight: 800; letter-spacing: 0.02em; color: var(--text); }
+.pp-rescue p { margin: 6px 0 0; font-size: 13px; color: var(--sub); line-height: 1.45; }
+.pp-rescue p:first-of-type { color: var(--text); }
 .people-status { margin: 12px 0 4px; padding: 8px 12px; border-radius: 10px; background: var(--field); font-size: 12.5px; color: var(--sub); }
 .people-status b { color: var(--text); }
 .pp-step { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }

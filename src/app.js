@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.6.7": [
+    "If Md's shared app is full or out of requests, Sonquell now shows a \"You can still use Sonquell\" screen that walks you through making your own free Spotify app",
+  ],
   "0.6.6": [
     "Rate limit fix: asks Spotify for its real wait on the exact request it refused, and the connection check now shows what Spotify said",
   ],
@@ -393,6 +396,7 @@ async function api(path, { method = "GET", query, body } = {}, retried = false) 
     wait = Math.max(5, wait || 60);
     rateLimitedUntil = Date.now() + wait * 1000;
     store.set("rateLimitedUntil", rateLimitedUntil);
+    if (wait >= 600) offerOwnApp(`Md's shared Spotify app has used up its requests for now (about ${fmtWait(wait)} left). That's a Spotify limit on his app, not a problem with your account.`);
     const err = rateLimitError();
     if (Date.now() - rateToastShown > 20000) { rateToastShown = Date.now(); toast(err.message); }
     throw err;
@@ -408,6 +412,8 @@ async function api(path, { method = "GET", query, body } = {}, retried = false) 
     err.path = path;
     err.status = r.status;
     err.reason = j?.error?.reason;
+    if (r.status === 403 && /not be registered|not registered|user not approved/i.test(err.message))
+      offerOwnApp("Md's shared Spotify app only allows 5 people and you aren't one of them, so Spotify won't let it play for you.");
     throw err;
   }
   return j;
@@ -525,15 +531,33 @@ function renderPeopleStatus() {
   $("ppReset").hidden = !own;
 }
 
-function openPeople() {
+function openPeople(rescueWhy) {
+  // opened because the shared app can't be used right now: lead with the way out
+  const rescue = typeof rescueWhy === "string";
+  $("ppRescue").hidden = !rescue;
+  $("ppHint").hidden = rescue;
+  $("ppTitle").textContent = rescue ? "Use your own Spotify app" : "More people";
+  if (rescue) $("ppRescueWhy").textContent = rescueWhy;
   renderPeopleStatus();
   $("ppClientId").value = settings.clientId !== SHARED_CLIENT_ID ? settings.clientId : "";
   $("peopleModal").classList.add("open");
 }
 
+// When Md's shared app is full or out of requests, show how to keep going with your own app.
+// Only for people on the shared app, and at most every few hours so it never nags.
+function offerOwnApp(why) {
+  if (settings.clientId !== SHARED_CLIENT_ID) return;
+  if (Date.now() - store.get("ownAppOfferAt", 0) < 3 * 3600 * 1000) return;
+  if (document.querySelector(".modal-backdrop.open")) return; // don't cover another screen
+  store.set("ownAppOfferAt", Date.now());
+  openPeople(why);
+}
+
 async function switchClientId(id) {
   settings.clientId = id;
   saveSettings();
+  // a different app has its own limit, so the old wait doesn't apply
+  rateLimitedUntil = 0; store.del("rateLimitedUntil");
   $("clientId").value = id;
   logout();
   renderPeopleStatus();
@@ -542,7 +566,8 @@ async function switchClientId(id) {
 }
 
 function bindPeople() {
-  $("btnMorePeople").addEventListener("click", openPeople);
+  $("btnMorePeople").addEventListener("click", () => openPeople());
+  $("btnOwnApp").addEventListener("click", () => openPeople("If Sonquell can't play because Md's shared Spotify app is full or out of requests, you can make your own app and keep going."));
   $("btnClosePeople").addEventListener("click", () => $("peopleModal").classList.remove("open"));
   $("peopleModal").addEventListener("click", (e) => { if (e.target.id === "peopleModal") $("peopleModal").classList.remove("open"); });
   $("ppOpenDash").addEventListener("click", () => invoke("open_spotify_link", { url: "https://developer.spotify.com/dashboard" }).catch((e) => toast(String(e))));
