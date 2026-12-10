@@ -471,6 +471,12 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.25); }
 .ly:hover { opacity: 0.55; }
 .ly.past { opacity: 0.42; }
 .ly.now { opacity: 1; transform: scale(1.04); }
+/* High quality visuals: the heavier looks, off by default */
+body.hq .ly { filter: blur(0.6px); }
+body.hq .ly.now, body.hq .lyrics-lines.plain .ly { filter: none; }
+body.hq .bg { animation: drift 40s ease-in-out infinite alternate; }
+body.hq.eco .bg { animation-play-state: paused; }
+@keyframes drift { from { transform: scale(1.05) rotate(0deg); } to { transform: scale(1.18) rotate(4deg); } }
 .lyrics-lines.plain .ly { opacity: 0.85; font-size: 17px; cursor: default; }
 .lyrics-msg { color: var(--sub); text-align: center; padding-top: 30%; font-size: 14px; }
 .mini-btn { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--sub); margin-right: 6px; transition: color 0.2s, background 0.2s; }

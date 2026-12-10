@@ -60,7 +60,8 @@ const Viz = (() => {
   ];
   const sparks = Array.from({ length: 40 }, () => ({ x: Math.random(), y: 0.45 + Math.random() * 0.4, v: 0.2 + Math.random() * 0.8, p: Math.random() * 6.28 }));
   // drawn at half size and stretched by CSS: it's a soft glow, so it looks the same for a quarter of the work
-  const BG_SCALE = 0.5;
+  // background canvas resolution: half by default (a quarter of the pixels), full with High quality
+  let BG_SCALE = 0.5, hq = false;
   function sizeBg() { bg.w = bg.canvas.width = Math.max(2, Math.round(innerWidth * BG_SCALE)); bg.h = bg.canvas.height = Math.max(2, Math.round(innerHeight * BG_SCALE)); }
   addEventListener("resize", sizeBg);
   sizeBg();
@@ -222,14 +223,16 @@ const Viz = (() => {
       const pos = k / (P - 1), x = pos * W, y = centerAt(pos);
       k ? g.lineTo(x, y) : g.moveTo(x, y);
     }
-    // stacked soft strokes instead of a canvas blur filter, which redid a big blur every frame
+    // stacked soft strokes by default; High quality uses a real blur (costs much more GPU every frame)
     g.lineCap = "round";
     const glowA = 0.1 + lv.level * 0.12, glowW = H * (0.12 + lv.bass * 0.1);
-    for (const [wk, ak] of [[2.2, 0.22], [1.5, 0.3], [0.9, 0.45]]) {
+    if (hq) g.filter = `blur(${Math.round(H * 0.06)}px)`;
+    for (const [wk, ak] of hq ? [[1, 1]] : [[2.2, 0.22], [1.5, 0.3], [0.9, 0.45]]) {
       g.strokeStyle = rgba(L.cardLine, glowA * ak);
       g.lineWidth = glowW * wk;
       g.stroke();
     }
+    g.filter = "none";
 
     // the silk: many thin lines that twist around each other
     for (let i = 0; i < LINES; i++) {
@@ -424,7 +427,7 @@ const Viz = (() => {
     const L = look();
     if (bg.on) drawBg(L);
     if (card.on) useGL() ? drawGL() : style === "ribbon" ? drawCard(L) : draw2D(L);
-    if (artLayers.length) {
+    if (artLayers.length && !hq) { // High quality lets CSS drift it smoothly instead
       const ph = (t % 80) / 40, e = 0.5 - 0.5 * Math.cos(Math.PI * (ph > 1 ? 2 - ph : ph)); // 40 s there, 40 s back
       const tf = `scale(${(1.05 + e * 0.13).toFixed(4)}) rotate(${(e * 4).toFixed(3)}deg)`;
       if (tf !== lastDrift) { lastDrift = tf; for (const a of artLayers) a.style.transform = tf; }
@@ -465,6 +468,13 @@ const Viz = (() => {
     setStyle(name) { style = name; },
     usesGL: useGL,
     setFps(n) { fps = n; },
+    setHQ(on) {
+      if (hq === !!on) return;
+      hq = !!on; BG_SCALE = hq ? 1 : 0.5;
+      if (hq) for (const a of artLayers) a.style.transform = "";
+      lastDrift = "";
+      sizeBg();
+    },
     configure({ background, visualizer }) { bg.on = background; card.on = visualizer; update(); },
     update,
   };

@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.6.8": [
+    "New setting: High quality visuals (Settings > Visualizer). Full-resolution background, softer glow and lyrics, smoother drift. Off by default because it uses a lot more GPU",
+  ],
   "0.6.7": [
     "If Md's shared app is full or out of requests, Sonquell now shows a \"You can still use Sonquell\" screen that walks you through making your own free Spotify app",
   ],
@@ -195,7 +198,7 @@ const OLD_SHARED_IDS = ["e00e1e4f136e47569601afd3c9d04cde"];
 const DOWNLOAD_URL = "https://github.com/The1mdmzr/mds-music/releases/latest";
 const settings = Object.assign(
   { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, autoUpdate: true, freeMode: false,
-    beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false, ecoBg: true, gamePause: true,
+    beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false, ecoBg: true, gamePause: true, hqVisuals: false,
     overlay: false, ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100,
     songPopup: true, splash: true, bgStyle: "waves", fullLyrics: true, miniStyle: "full" },
   store.get("settings", {})
@@ -209,7 +212,7 @@ const saveSettings = () => store.set("settings", settings);
 // Which settings each section's "Reset to default" puts back.
 const SECTION_DEFAULTS = {
   appearance: { theme: "glass", bgStyle: "waves", splash: true, songPopup: true, miniStyle: "full", beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", bgWave: true, glow: true, frosted: true },
-  visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fps60: true, pauseBg: false, ecoBg: true, gamePause: true },
+  visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fps60: true, pauseBg: false, ecoBg: true, gamePause: true, hqVisuals: false },
   stream: { ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100 },
   playback: { freeMode: false, hideSpotify: true, openSpotify: true, clipboard: true, builtIn: false },
 };
@@ -2133,6 +2136,8 @@ function applyAppearance() {
   Viz.setGain(settings.gain / 100);
   Viz.setBeatGlow(settings.beatGlow);
   Viz.setBgStyle(settings.bgStyle);
+  Viz.setHQ(!!settings.hqVisuals);
+  document.body.classList.toggle("hq", !!settings.hqVisuals);
   for (const b of document.querySelectorAll("#bgStyles button")) b.classList.toggle("active", b.dataset.v === settings.bgStyle);
   $("vizCard").classList.toggle("gl", Viz.usesGL());
   for (const b of document.querySelectorAll("#vizStyles button")) b.classList.toggle("active", b.dataset.style === settings.vizStyle);
@@ -2186,7 +2191,7 @@ function syncSettingsUI() {
 
   $("overlayBox").hidden = !settings.overlay;
 }
-const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optEcoBg: "ecoBg", optGamePause: "gamePause", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optSplash: "splash", optFullLyrics: "fullLyrics" });
+const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optEcoBg: "ecoBg", optHQ: "hqVisuals", optGamePause: "gamePause", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optSplash: "splash", optFullLyrics: "fullLyrics" });
 
 // Applies side effects for settings that talk to the Rust side.
 function applySystemSettings(changed) {
