@@ -11,7 +11,8 @@ const Viz = (() => {
   let accentShown = [190, 120, 255];
   let theme = "glass";
   let style = "valley";
-  let fps = 60, running = false, last = 0, t = 0;
+  // the visualizer and the moving background each have their own frame rate
+  let fps = 60, vizFps = 60, bgFps = 30, running = false, last = 0, t = 0, lastViz = 0, lastBg = 0;
   let palette = "album", custom = [190, 120, 255], gain = 1, beatGlow = true, paused = false;
   const PALETTES = {
     neon: [[0, 240, 255], [255, 0, 230], [255, 250, 60]],
@@ -61,7 +62,7 @@ const Viz = (() => {
   const sparks = Array.from({ length: 40 }, () => ({ x: Math.random(), y: 0.45 + Math.random() * 0.4, v: 0.2 + Math.random() * 0.8, p: Math.random() * 6.28 }));
   // drawn at half size and stretched by CSS: it's a soft glow, so it looks the same for a quarter of the work
   // background canvas resolution: half by default (a quarter of the pixels), full with High quality
-  let BG_SCALE = 0.5, hq = false;
+  let BG_SCALE = 0.5, hqGlow = false, hqDrift = false;
   function sizeBg() { bg.w = bg.canvas.width = Math.max(2, Math.round(innerWidth * BG_SCALE)); bg.h = bg.canvas.height = Math.max(2, Math.round(innerHeight * BG_SCALE)); }
   addEventListener("resize", sizeBg);
   sizeBg();
@@ -226,8 +227,8 @@ const Viz = (() => {
     // stacked soft strokes by default; High quality uses a real blur (costs much more GPU every frame)
     g.lineCap = "round";
     const glowA = 0.1 + lv.level * 0.12, glowW = H * (0.12 + lv.bass * 0.1);
-    if (hq) g.filter = `blur(${Math.round(H * 0.06)}px)`;
-    for (const [wk, ak] of hq ? [[1, 1]] : [[2.2, 0.22], [1.5, 0.3], [0.9, 0.45]]) {
+    if (hqGlow) g.filter = `blur(${Math.round(H * 0.06)}px)`;
+    for (const [wk, ak] of hqGlow ? [[1, 1]] : [[2.2, 0.22], [1.5, 0.3], [0.9, 0.45]]) {
       g.strokeStyle = rgba(L.cardLine, glowA * ak);
       g.lineWidth = glowW * wk;
       g.stroke();
@@ -425,9 +426,10 @@ const Viz = (() => {
     accentShown = mix(accentShown, accent, 0.03); // smooth colour change between songs
 
     const L = look();
-    if (bg.on) drawBg(L);
-    if (card.on) useGL() ? drawGL() : style === "ribbon" ? drawCard(L) : draw2D(L);
-    if (artLayers.length && !hq) { // High quality lets CSS drift it smoothly instead
+    const bgDue = now - lastBg >= 1000 / bgFps - 2, vizDue = now - lastViz >= 1000 / vizFps - 2;
+    if (bg.on && bgDue) { lastBg = now; drawBg(L); }
+    if (card.on && vizDue) { lastViz = now; useGL() ? drawGL() : style === "ribbon" ? drawCard(L) : draw2D(L); }
+    if (artLayers.length && !hqDrift && bgDue) { // drifts at the background's frame rate // High quality lets CSS drift it smoothly instead
       const ph = (t % 80) / 40, e = 0.5 - 0.5 * Math.cos(Math.PI * (ph > 1 ? 2 - ph : ph)); // 40 s there, 40 s back
       const tf = `scale(${(1.05 + e * 0.13).toFixed(4)}) rotate(${(e * 4).toFixed(3)}deg)`;
       if (tf !== lastDrift) { lastDrift = tf; for (const a of artLayers) a.style.transform = tf; }
@@ -467,13 +469,12 @@ const Viz = (() => {
     setTheme(name) { theme = name; },
     setStyle(name) { style = name; },
     usesGL: useGL,
-    setFps(n) { fps = n; },
-    setHQ(on) {
-      if (hq === !!on) return;
-      hq = !!on; BG_SCALE = hq ? 1 : 0.5;
-      if (hq) for (const a of artLayers) a.style.transform = "";
-      lastDrift = "";
-      sizeBg();
+    setFps({ viz, bg: b }) { vizFps = viz; bgFps = b; fps = Math.max(viz, b); },
+    setHQ({ bg, glow, drift }) {
+      hqGlow = !!glow;
+      if (hqDrift !== !!drift) { hqDrift = !!drift; lastDrift = ""; if (hqDrift) for (const a of artLayers) a.style.transform = ""; }
+      const scale = bg ? 1 : 0.5;
+      if (scale !== BG_SCALE) { BG_SCALE = scale; sizeBg(); }
     },
     configure({ background, visualizer }) { bg.on = background; card.on = visualizer; update(); },
     update,

@@ -261,13 +261,20 @@
             <div><b>Sensitivity</b><span>How hard it reacts to the music</span></div>
             <input type="range" id="optGain" min="50" max="200" step="5" /><span class="val" id="optGainVal"></span>
           </div>
-          <div class="set-item set-row" data-k="fps frame rate gpu">
-            <div><b>Frame rate</b><span>30 fps is lighter on the GPU</span></div>
-            <div class="seg small" id="fpsMode"><button data-v="60">60 fps</button><button data-v="30">30 fps</button></div>
+          <div class="set-item set-row" data-k="fps frame rate gpu visualizer">
+            <div><b>Visualizer frame rate</b><span>30 fps is lighter on the GPU</span></div>
+            <div class="seg small" id="fpsViz"><button data-v="60">60 fps</button><button data-v="30">30 fps</button></div>
+          </div>
+          <div class="set-item set-row" data-k="fps frame rate gpu background moving">
+            <div><b>Background frame rate</b><span>The moving background and album-art drift. 30 fps is lighter</span></div>
+            <div class="seg small" id="fpsBg"><button data-v="60">60 fps</button><button data-v="30">30 fps</button></div>
           </div>
           <label class="set-item toggle" data-k="game full screen pause gpu"><div><b>Pause while a game is full screen</b><span>Gives the GPU back to your game. Picks back up when you leave the game</span></div><input type="checkbox" id="optGamePause" /></label>
           <label class="set-item toggle" data-k="lighter background fps eco"><div><b>Lighter when in the background</b><span>Drops to 20 fps while you're using another app</span></div><input type="checkbox" id="optEcoBg" /></label>
-          <label class="set-item toggle" data-k="high quality visuals background resolution blur gpu"><div><b>High quality visuals</b><span>Full-resolution background, softer glow and lyrics, smoother drift. Uses a lot more GPU</span></div><input type="checkbox" id="optHQ" /></label>
+          <label class="set-item toggle" data-k="high quality background resolution sharp gpu"><div><b>Full-resolution background</b><span>Sharper moving background. About 4x the GPU work for it</span></div><input type="checkbox" id="optHqBg" /></label>
+          <label class="set-item toggle" data-k="high quality glow ribbon blur gpu"><div><b>Soft glow on Ribbon</b><span>A real blur behind the Ribbon visualizer. Heavier every frame</span></div><input type="checkbox" id="optHqGlow" /></label>
+          <label class="set-item toggle" data-k="high quality lyrics blur soft"><div><b>Soft-focus lyrics</b><span>Lines that aren't being sung are slightly blurred</span></div><input type="checkbox" id="optHqLyrics" /></label>
+          <label class="set-item toggle" data-k="high quality drift smooth background album art"><div><b>Smooth album-art drift</b><span>Drifts at your monitor's full refresh rate instead of the visualizer's</span></div><input type="checkbox" id="optHqDrift" /></label>
           <label class="set-item toggle" data-k="pause gaming focus background"><div><b>Pause when in the background</b><span>Stops animations while you're in a game or another app, to save GPU</span></div><input type="checkbox" id="optPauseBg" /></label>
                   </details>
 </section>

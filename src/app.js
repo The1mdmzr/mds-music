@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.6.9": [
+    "Separate frame rates for the visualizer and the moving background (Settings > Visualizer). The background now defaults to 30 fps",
+    "High quality visuals is now four separate switches in Settings > Visualizer: full-resolution background, soft glow on Ribbon, soft-focus lyrics and smooth drift. All off by default",
+  ],
   "0.6.8": [
     "New setting: High quality visuals (Settings > Visualizer). Full-resolution background, softer glow and lyrics, smoother drift. Off by default because it uses a lot more GPU",
   ],
@@ -197,13 +201,17 @@ const SHARED_CLIENT_ID = "9ca2dfa6f8784173983429d356f88b5d"; // Md's own app (5 
 const OLD_SHARED_IDS = ["e00e1e4f136e47569601afd3c9d04cde"];
 const DOWNLOAD_URL = "https://github.com/The1mdmzr/mds-music/releases/latest";
 const settings = Object.assign(
-  { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fps60: true, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, autoUpdate: true, freeMode: false,
-    beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false, ecoBg: true, gamePause: true, hqVisuals: false,
+  { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fpsViz: 60, fpsBg: 30, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, autoUpdate: true, freeMode: false,
+    beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false, ecoBg: true, gamePause: true, hqBg: false, hqGlow: false, hqLyrics: false, hqDrift: false,
     overlay: false, ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100,
     songPopup: true, splash: true, bgStyle: "waves", fullLyrics: true, miniStyle: "full" },
   store.get("settings", {})
 );
 if ((settings.v || 0) < 2) { settings.builtIn = false; settings.v = 2; }
+// one frame rate for everything became two (visualizer, background)
+if ("fps60" in settings) { settings.fpsViz = settings.fps60 ? 60 : 30; delete settings.fps60; store.set("settings", settings); }
+// 0.6.8 had one "High quality visuals" switch; it's four separate ones now
+if ("hqVisuals" in settings) { const on = !!settings.hqVisuals; delete settings.hqVisuals; settings.hqBg = settings.hqGlow = settings.hqLyrics = settings.hqDrift = on; store.set("settings", settings); }
 let movedApp = false;
 if (OLD_SHARED_IDS.includes(settings.clientId)) { settings.clientId = SHARED_CLIENT_ID; movedApp = true; store.set("settings", settings); }
 if (["mirror", "line", "terrain", "retro"].includes(settings.vizStyle)) settings.vizStyle = "bars";
@@ -212,7 +220,7 @@ const saveSettings = () => store.set("settings", settings);
 // Which settings each section's "Reset to default" puts back.
 const SECTION_DEFAULTS = {
   appearance: { theme: "glass", bgStyle: "waves", splash: true, songPopup: true, miniStyle: "full", beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", bgWave: true, glow: true, frosted: true },
-  visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fps60: true, pauseBg: false, ecoBg: true, gamePause: true, hqVisuals: false },
+  visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fpsViz: 60, fpsBg: 30, pauseBg: false, ecoBg: true, gamePause: true, hqBg: false, hqGlow: false, hqLyrics: false, hqDrift: false },
   stream: { ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100 },
   playback: { freeMode: false, hideSpotify: true, openSpotify: true, clipboard: true, builtIn: false },
 };
@@ -2136,8 +2144,9 @@ function applyAppearance() {
   Viz.setGain(settings.gain / 100);
   Viz.setBeatGlow(settings.beatGlow);
   Viz.setBgStyle(settings.bgStyle);
-  Viz.setHQ(!!settings.hqVisuals);
-  document.body.classList.toggle("hq", !!settings.hqVisuals);
+  Viz.setHQ({ bg: !!settings.hqBg, glow: !!settings.hqGlow, drift: !!settings.hqDrift });
+  document.body.classList.toggle("hq-lyrics", !!settings.hqLyrics);
+  document.body.classList.toggle("hq-drift", !!settings.hqDrift);
   for (const b of document.querySelectorAll("#bgStyles button")) b.classList.toggle("active", b.dataset.v === settings.bgStyle);
   $("vizCard").classList.toggle("gl", Viz.usesGL());
   for (const b of document.querySelectorAll("#vizStyles button")) b.classList.toggle("active", b.dataset.style === settings.vizStyle);
@@ -2147,18 +2156,20 @@ function applyAppearance() {
   if (!settings.visualizer) setVizFull(false);
   // lighter while you're in another app, paused while a game is full screen
   const background = !appFocused && !vizFull;
-  Viz.setFps(background && settings.ecoBg ? 20 : settings.fps60 ? 60 : 30);
+  const eco = background && settings.ecoBg;
+  Viz.setFps(eco ? { viz: 20, bg: 20 } : { viz: settings.fpsViz, bg: settings.fpsBg });
   // the frosted blur has to be redone every frame over a moving background, which is the most
   // expensive thing on screen: swap to solid panels while you're in another app
   document.body.classList.toggle("eco", background && !!settings.ecoBg);
   const paused = (settings.pauseBg && background) || (settings.gamePause && gameRunning && !vizFull) || minimized;
   Viz.setPaused(paused);
+  document.body.classList.toggle("still", !!paused);
   Viz.configure({ background: settings.bgWave, visualizer: settings.visualizer });
   tellRust("set_audio_source", { spotifyOnly: settings.audioSource === "spotify" });
   tellRust("set_overlay", { on: !!settings.overlay });
   // audio capture only runs while something on screen uses it, and only as often as it's drawn
   const listening = (settings.visualizer || settings.bgWave || settings.beatGlow) && !isHidden() && !paused;
-  tellRust("set_visualizer", { on: listening, fps: background && settings.ecoBg ? 20 : settings.fps60 ? 60 : 30 });
+  tellRust("set_visualizer", { on: listening, fps: eco ? 20 : settings.visualizer ? settings.fpsViz : settings.fpsBg });
 }
 // Sends a setting to the Rust side only when it differs from what was last sent.
 const sentToRust = {};
@@ -2177,7 +2188,8 @@ function syncSettingsUI() {
   const seg = (id, v) => { for (const b of $(id).querySelectorAll("button")) b.classList.toggle("active", b.dataset.v === String(v)); };
   seg("accentMode", settings.accentMode);
   seg("audioSource", settings.audioSource);
-  seg("fpsMode", settings.fps60 ? 60 : 30);
+  seg("fpsViz", settings.fpsViz);
+  seg("fpsBg", settings.fpsBg);
   $("accentColor").value = settings.accentColor;
   $("accentColor").classList.toggle("off", settings.accentMode !== "custom");
   $("vizCustom").value = settings.vizCustom;
@@ -2191,7 +2203,7 @@ function syncSettingsUI() {
 
   $("overlayBox").hidden = !settings.overlay;
 }
-const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optEcoBg: "ecoBg", optHQ: "hqVisuals", optGamePause: "gamePause", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optSplash: "splash", optFullLyrics: "fullLyrics" });
+const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optEcoBg: "ecoBg", optHqBg: "hqBg", optHqGlow: "hqGlow", optHqLyrics: "hqLyrics", optHqDrift: "hqDrift", optGamePause: "gamePause", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optSplash: "splash", optFullLyrics: "fullLyrics" });
 
 // Applies side effects for settings that talk to the Rust side.
 function applySystemSettings(changed) {
@@ -2237,7 +2249,7 @@ function filterSettings() {
   $("setEmpty").hidden = !q || any;
 }
 
-const EXPORT_KEYS = ["theme", "beatGlow", "blur", "accentMode", "accentColor", "bgWave", "glow", "frosted", "visualizer", "audioSource", "vizStyle", "vizColors", "vizCustom", "gain", "fps60", "pauseBg"];
+const EXPORT_KEYS = ["theme", "beatGlow", "blur", "accentMode", "accentColor", "bgWave", "glow", "frosted", "visualizer", "audioSource", "vizStyle", "vizColors", "vizCustom", "gain", "fpsViz", "fpsBg", "pauseBg"];
 async function exportSettings() {
   const data = Object.fromEntries(EXPORT_KEYS.map((k) => [k, settings[k]]));
   const code = "SONQUELL-" + btoa(JSON.stringify(data));
@@ -2291,7 +2303,8 @@ function bindSettings() {
   $("btnCopyOverlayTT").addEventListener("click", () => copyText("http://localtest.me:8899/overlay", "TikTok overlay link copied"));
   $("btnPreviewOverlay").addEventListener("click", () => invoke("open_spotify_link", { url: "http://127.0.0.1:8899/overlay" }).catch((e) => toast(String(e))));
   $("deviceLabel").addEventListener("click", openDevices);
-  for (const b of $("fpsMode").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("fps60", b.dataset.v === "60"));
+  for (const id of ["fpsViz", "fpsBg"])
+    for (const b of $(id).querySelectorAll("button")) b.addEventListener("click", () => updateSetting(id, Number(b.dataset.v)));
   $("accentColor").addEventListener("input", () => updateSetting("accentColor", $("accentColor").value));
   $("vizCustom").addEventListener("input", () => updateSetting("vizCustom", $("vizCustom").value));
   $("optBlur").addEventListener("input", () => updateSetting("blur", +$("optBlur").value));
