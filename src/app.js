@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.7.0": [
+    "New Speakers section in Settings: scan your network, see each speaker's brand, and link one. When Spotify says \"restricted device\" (Sonos especially), skip, pause and volume go straight to the linked speaker over your Wi-Fi. Nothing is linked by default",
+  ],
   "0.6.9": [
     "Separate frame rates for the visualizer and the moving background (Settings > Visualizer). The background now defaults to 30 fps",
     "High quality visuals is now four separate switches in Settings > Visualizer: full-resolution background, soft glow on Ribbon, soft-focus lyrics and smooth drift. All off by default",
@@ -201,7 +204,7 @@ const SHARED_CLIENT_ID = "9ca2dfa6f8784173983429d356f88b5d"; // Md's own app (5 
 const OLD_SHARED_IDS = ["e00e1e4f136e47569601afd3c9d04cde"];
 const DOWNLOAD_URL = "https://github.com/The1mdmzr/mds-music/releases/latest";
 const settings = Object.assign(
-  { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fpsViz: 60, fpsBg: 30, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, autoUpdate: true, freeMode: false,
+  { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fpsViz: 60, fpsBg: 30, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, autoUpdate: true, freeMode: false, linkedSpeaker: null,
     beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false, ecoBg: true, gamePause: true, hqBg: false, hqGlow: false, hqLyrics: false, hqDrift: false,
     overlay: false, ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100,
     songPopup: true, splash: true, bgStyle: "waves", fullLyrics: true, miniStyle: "full" },
@@ -223,6 +226,7 @@ const SECTION_DEFAULTS = {
   visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fpsViz: 60, fpsBg: 30, pauseBg: false, ecoBg: true, gamePause: true, hqBg: false, hqGlow: false, hqLyrics: false, hqDrift: false },
   stream: { ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100 },
   playback: { freeMode: false, hideSpotify: true, openSpotify: true, clipboard: true, builtIn: false },
+  speakers: { linkedSpeaker: null },
 };
 const hexToRgb = (h) => { const n = parseInt(String(h).replace("#", ""), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 saveSettings();
@@ -798,7 +802,7 @@ async function shareCurrent() {
 }
 
 // ---------- playback state ----------
-const player = { item: null, playing: false, progress: 0, duration: 0, at: performance.now(), volume: 50, deviceId: null, deviceName: "" };
+const player = { item: null, playing: false, progress: 0, duration: 0, at: performance.now(), volume: 50, deviceId: null, deviceName: "", restricted: false };
 let pollTimer = null, pollBusy = false, pollAgain = false, pollIdle = false;
 // minimized counts as hidden (WebView2 doesn't always tell the page it's minimized)
 let minimized = false;
@@ -833,6 +837,7 @@ async function poll() {
       player.at = performance.now();
       player.deviceId = p.device?.id || null;
       player.deviceName = p.device?.name || "";
+      player.restricted = !!p.device?.is_restricted;
       player.shuffle = !!p.shuffle_state;
       player.repeat = p.repeat_state || "off";
       if (p.device && typeof p.device.volume_percent === "number" && !volumeDragging) player.volume = p.device.volume_percent;
@@ -1162,9 +1167,88 @@ async function freePlay(body) {
   pollSoon(1500);
 }
 
+// ---------- speakers Spotify won't let apps control (Sonos) ----------
+// Returns true when the press was handled here (sent to the speaker, or explained), so Spotify isn't asked.
+let restrictedHintAt = 0;
+const sameName = (a, b) => { a = String(a || "").toLowerCase().split(" + ")[0].trim(); b = String(b || "").toLowerCase().split(" + ")[0].trim(); return !!a && !!b && (a === b || a.includes(b) || b.includes(a)); };
+// the linked speaker, if it's the one Spotify says is playing (any Sonos room counts once a Sonos is linked)
+function linkedForNow() {
+  const l = settings.linkedSpeaker;
+  if (!l) return null;
+  return l.kind === "sonos" || sameName(l.name, player.deviceName) ? l : null;
+}
+async function viaSpeaker(action, value) {
+  if (!player.restricted || settings.freeMode) return false;
+  const l = linkedForNow();
+  if (!l) {
+    if (Date.now() - restrictedHintAt > 15000) {
+      restrictedHintAt = Date.now();
+      toast(`Spotify won't let apps control "${player.deviceName}". Link it in Settings > Speakers`, { label: "Open", run: () => openSettingsSection("speakers") });
+    }
+    return true;
+  }
+  const send = (room) => invoke("speaker_command", { kind: l.kind, room, avt: l.avt || "", rc: l.rc || "", action, value: value ?? null });
+  try { await send(l.kind === "sonos" ? player.deviceName : l.name); }
+  catch (e) {
+    // Spotify's name for a Sonos group may not match a room; fall back to the room that was linked
+    if (l.kind === "sonos" && !sameName(l.name, player.deviceName)) { try { await send(l.name); return true; } catch {} }
+    toast(String(e));
+  }
+  return true;
+}
+
+let speakersFound = [];
+const SPK_NOTE = { sonos: "Can be controlled", upnp: "Might work: some only take buttons for music they started", none: "Can't be controlled from here. Use its own app" };
+function renderSpeakers() {
+  const l = settings.linkedSpeaker;
+  $("spkStatus").textContent = l ? `Linked: ${l.name} (${l.brand})` : "Nothing linked";
+  const list = speakersFound.length ? speakersFound : l ? [l] : [];
+  $("spkList").innerHTML = "";
+  for (const s of list) {
+    const linked = !!l && l.kind === s.kind && l.name === s.name && l.ip === s.ip;
+    const row = document.createElement("div");
+    row.className = "spk-row" + (linked ? " linked" : "");
+    const now = player.deviceName && sameName(s.name, player.deviceName) ? ' · <span class="spk-now">Playing now</span>' : "";
+    row.innerHTML = `<div class="spk-text"><b></b><span><i></i>${now}</span><span class="spk-note"></span></div>`;
+    row.querySelector("b").textContent = s.name || "Unnamed speaker";
+    row.querySelector("i").textContent = s.model && s.model.toLowerCase().startsWith(String(s.brand).toLowerCase().split(" ")[0]) ? s.model : [s.brand, s.model].filter(Boolean).join(" ");
+    row.querySelector(".spk-note").textContent = SPK_NOTE[s.kind] || "";
+    if (s.kind !== "none") {
+      const b = document.createElement("button");
+      b.className = "pill" + (linked ? "" : " go");
+      b.textContent = linked ? "Unlink" : "Link";
+      b.addEventListener("click", () => {
+        updateSetting("linkedSpeaker", linked ? null : { kind: s.kind, name: s.name, brand: s.brand, model: s.model, ip: s.ip, avt: s.avt, rc: s.rc });
+        toast(linked ? "Speaker unlinked" : `Linked ${s.name}. Skip, pause and volume go straight to it when Spotify won't`);
+        renderSpeakers();
+      });
+      row.appendChild(b);
+    }
+    $("spkList").appendChild(row);
+  }
+}
+async function scanSpeakers() {
+  const btn = $("btnSpkScan");
+  btn.disabled = true; btn.textContent = "Scanning…";
+  $("spkStatus").textContent = "Looking on your network (a few seconds)…";
+  try { speakersFound = await invoke("speakers_scan"); renderSpeakers(); }
+  catch (e) { speakersFound = []; renderSpeakers(); $("spkStatus").textContent = String(e); }
+  btn.disabled = false; btn.textContent = "Scan";
+}
+function openSettingsSection(sec) {
+  $("settings").classList.add("open");
+  document.querySelector(`#setNav button[data-sec="${sec}"]`)?.click();
+}
+
 async function togglePlay() {
   lastUserAction = Date.now();
   if (settings.freeMode) { player.playing = !player.playing; renderPlayer(); return mediaKey("playpause"); }
+  if (player.restricted) {
+    const pausing = player.playing;
+    if (linkedForNow()) { player.progress = currentProgress(); player.at = performance.now(); player.playing = !pausing; renderPlayer(); }
+    await viaSpeaker(pausing ? "pause" : "play");
+    return pollSoon(1500);
+  }
   try {
     if (player.playing) {
       player.progress = currentProgress(); player.at = performance.now(); player.playing = false; renderPlayer();
@@ -1184,6 +1268,7 @@ async function togglePlay() {
 async function skip(dir) {
   lastUserAction = Date.now();
   if (settings.freeMode) return mediaKey(dir > 0 ? "next" : "prev");
+  if (await viaSpeaker(dir > 0 ? "next" : "previous")) return pollSoon(1500);
   try { await api(dir > 0 ? "/me/player/next" : "/me/player/previous", { method: "POST" }); }
   catch (e) {
     if (isPremiumErr(e)) { enterFreeMode(); return mediaKey(dir > 0 ? "next" : "prev"); }
@@ -1211,6 +1296,7 @@ function bindSeek() {
     player.progress = ms; player.at = performance.now();
     seeking = false; bar.classList.remove("drag");
     if (settings.freeMode) { needsPremium("Jumping to a spot in the song"); pollSoon(300); return; }
+    if (await viaSpeaker("seek", Math.round(ms / 1000))) return pollSoon(1500);
     try { await api("/me/player/seek", { method: "PUT", query: { position_ms: ms } }); }
     catch (err) { if (isPremiumErr(err)) { enterFreeMode(); needsPremium("Jumping to a spot in the song"); } else toast(err.message); }
   });
@@ -1227,6 +1313,7 @@ function bindVolume() {
     clearTimeout(volTimer);
     volTimer = setTimeout(async () => {
       if (settings.freeMode) { volumeDragging = false; needsPremium("Volume control from here"); return; }
+      if (await viaSpeaker("volume", player.volume)) { volumeDragging = false; return; }
       try { await api("/me/player/volume", { method: "PUT", query: { volume_percent: player.volume } }); }
       catch (e) {
         if (isPremiumErr(e)) { enterFreeMode(); needsPremium("Volume control from here"); }
@@ -2188,6 +2275,7 @@ function syncSettingsUI() {
   const seg = (id, v) => { for (const b of $(id).querySelectorAll("button")) b.classList.toggle("active", b.dataset.v === String(v)); };
   seg("accentMode", settings.accentMode);
   seg("audioSource", settings.audioSource);
+  if (typeof renderSpeakers === "function") renderSpeakers();
   seg("fpsViz", settings.fpsViz);
   seg("fpsBg", settings.fpsBg);
   $("accentColor").value = settings.accentColor;
@@ -2357,6 +2445,8 @@ function bindUI() {
   $("btnLyrics").addEventListener("click", toggleLyrics);
   $("btnShare").addEventListener("click", shareCurrent);
   $("btnDiag").addEventListener("click", runDiagnostics);
+  $("btnSpkScan").addEventListener("click", scanSpeakers);
+  renderSpeakers();
   $("btnUpdate").addEventListener("click", installUpdate);
   $("btnWnClose").addEventListener("click", () => $("whatsNew").classList.remove("open"));
   $("whatsNew").addEventListener("click", (e) => { if (e.target.id === "whatsNew") $("whatsNew").classList.remove("open"); });

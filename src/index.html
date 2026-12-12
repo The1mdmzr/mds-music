@@ -139,6 +139,7 @@
           <button data-sec="stream"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>Stream</button>
           <button data-sec="updates"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v4h-4"/></svg>Updates</button>
           <button data-sec="backup"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Backup</button>
+          <button data-sec="speakers"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3"/><circle cx="12" cy="7" r="1"/></svg>Speakers</button>
         </nav>
       </aside>
       <div class="set-main" id="setMain">
@@ -289,6 +290,13 @@
           <label class="set-item toggle" data-k="play inside built in experimental"><div><b>Play inside Sonquell (experimental)</b><span>Spotify's copy protection usually blocks this. Turns itself off if songs skip</span></div><input type="checkbox" id="optBuiltIn" /></label>
                   </details>
 </section>
+
+        <section class="set-sec" data-sec="speakers">
+          <div class="sec-head"><h3>Speakers</h3><button class="link-btn sec-reset" data-reset="speakers">Reset to default</button></div>
+          <p class="hint">Spotify won't let apps skip, pause or change volume on some speakers (it says "restricted device"), Sonos especially. Link your speaker and Sonquell sends those buttons straight to it over your Wi-Fi instead. The PC has to be on the same network, and Windows may ask to allow Sonquell on it.</p>
+          <div class="set-item set-row" data-k="speaker scan find sonos bose link restricted"><div><b>Find speakers</b><span id="spkStatus">Nothing linked</span></div><button class="pill" id="btnSpkScan">Scan</button></div>
+          <div class="spk-list" id="spkList"></div>
+        </section>
 
         <section class="set-sec" data-sec="stream">
           <div class="sec-head"><h3>Stream</h3><button class="link-btn sec-reset" data-reset="stream">Reset to default</button></div>
