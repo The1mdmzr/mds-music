@@ -140,6 +140,7 @@
           <button data-sec="updates"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v4h-4"/></svg>Updates</button>
           <button data-sec="backup"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Backup</button>
           <button data-sec="speakers"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3"/><circle cx="12" cy="7" r="1"/></svg>Speakers</button>
+          <button data-sec="optimization"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>Optimization</button>
         </nav>
       </aside>
       <div class="set-main" id="setMain">
@@ -262,21 +263,6 @@
             <div><b>Sensitivity</b><span>How hard it reacts to the music</span></div>
             <input type="range" id="optGain" min="50" max="200" step="5" /><span class="val" id="optGainVal"></span>
           </div>
-          <div class="set-item set-row" data-k="fps frame rate gpu visualizer">
-            <div><b>Visualizer frame rate</b><span>30 fps is lighter on the GPU</span></div>
-            <div class="seg small" id="fpsViz"><button data-v="60">60 fps</button><button data-v="30">30 fps</button></div>
-          </div>
-          <div class="set-item set-row" data-k="fps frame rate gpu background moving">
-            <div><b>Background frame rate</b><span>The moving background and album-art drift. 30 fps is lighter</span></div>
-            <div class="seg small" id="fpsBg"><button data-v="60">60 fps</button><button data-v="30">30 fps</button></div>
-          </div>
-          <label class="set-item toggle" data-k="game full screen pause gpu"><div><b>Pause while a game is full screen</b><span>Gives the GPU back to your game. Picks back up when you leave the game</span></div><input type="checkbox" id="optGamePause" /></label>
-          <label class="set-item toggle" data-k="lighter background fps eco"><div><b>Lighter when in the background</b><span>Drops to 20 fps while you're using another app</span></div><input type="checkbox" id="optEcoBg" /></label>
-          <label class="set-item toggle" data-k="high quality background resolution sharp gpu"><div><b>Full-resolution background</b><span>Sharper moving background. About 4x the GPU work for it</span></div><input type="checkbox" id="optHqBg" /></label>
-          <label class="set-item toggle" data-k="high quality glow ribbon blur gpu"><div><b>Soft glow on Ribbon</b><span>A real blur behind the Ribbon visualizer. Heavier every frame</span></div><input type="checkbox" id="optHqGlow" /></label>
-          <label class="set-item toggle" data-k="high quality lyrics blur soft"><div><b>Soft-focus lyrics</b><span>Lines that aren't being sung are slightly blurred</span></div><input type="checkbox" id="optHqLyrics" /></label>
-          <label class="set-item toggle" data-k="high quality drift smooth background album art"><div><b>Smooth album-art drift</b><span>Drifts at your monitor's full refresh rate instead of the visualizer's</span></div><input type="checkbox" id="optHqDrift" /></label>
-          <label class="set-item toggle" data-k="pause gaming focus background"><div><b>Pause when in the background</b><span>Stops animations while you're in a game or another app, to save GPU</span></div><input type="checkbox" id="optPauseBg" /></label>
                   </details>
 </section>
 
@@ -296,6 +282,29 @@
           <p class="hint">Spotify won't let apps skip, pause or change volume on some speakers (it says "restricted device"), Sonos especially. Link your speaker and Sonquell sends those buttons straight to it over your Wi-Fi instead. The PC has to be on the same network, and Windows may ask to allow Sonquell on it.</p>
           <div class="set-item set-row" data-k="speaker scan find sonos bose link restricted"><div><b>Find speakers</b><span id="spkStatus">Nothing linked</span></div><button class="pill" id="btnSpkScan">Scan</button></div>
           <div class="spk-list" id="spkList"></div>
+        </section>
+
+        <section class="set-sec" data-sec="optimization">
+          <div class="sec-head"><h3>Optimization</h3><button class="link-btn sec-reset" data-reset="optimization">Reset to default</button></div>
+          <div class="set-label">Frame rate</div>
+          <div class="set-item set-row" data-k="fps frame rate gpu visualizer">
+            <div><b>Visualizer frame rate</b><span>30 fps is lighter on the GPU</span></div>
+            <div class="seg small" id="fpsViz"><button data-v="60">60 fps</button><button data-v="30">30 fps</button></div>
+          </div>
+          <div class="set-item set-row" data-k="fps frame rate gpu background moving">
+            <div><b>Background frame rate</b><span>The moving background and album-art drift. 30 fps is lighter</span></div>
+            <div class="seg small" id="fpsBg"><button data-v="60">60 fps</button><button data-v="30">30 fps</button></div>
+          </div>
+          <div class="set-label">When you're not using Sonquell</div>
+          <label class="set-item toggle" data-k="lighter background fps eco"><div><b>Lighter when in the background</b><span>Drops to 20 fps while you're using another app</span></div><input type="checkbox" id="optEcoBg" /></label>
+          <label class="set-item toggle" data-k="pause gaming focus background"><div><b>Pause when in the background</b><span>Stops animations while you're in a game or another app, to save GPU</span></div><input type="checkbox" id="optPauseBg" /></label>
+          <label class="set-item toggle" data-k="game full screen pause gpu"><div><b>Pause while a game is full screen</b><span>Gives the GPU back to your game. Picks back up when you leave the game</span></div><input type="checkbox" id="optGamePause" /></label>
+          <label class="set-item toggle" data-k="stop checking spotify minimized idle requests limit"><div><b>Stop checking Spotify while minimized</b><span>When minimized with nothing playing, Sonquell asks Spotify nothing until you open it. Turn off to keep it up to date, at the cost of more requests (the shared app's limit)</span></div><input type="checkbox" id="optIdleStop" /></label>
+          <div class="set-label">Quality (all use more GPU)</div>
+          <label class="set-item toggle" data-k="high quality background resolution sharp gpu"><div><b>Full-resolution background</b><span>Sharper moving background. About 4x the GPU work for it</span></div><input type="checkbox" id="optHqBg" /></label>
+          <label class="set-item toggle" data-k="high quality glow ribbon blur gpu"><div><b>Soft glow on Ribbon</b><span>A real blur behind the Ribbon visualizer. Heavier every frame</span></div><input type="checkbox" id="optHqGlow" /></label>
+          <label class="set-item toggle" data-k="high quality lyrics blur soft"><div><b>Soft-focus lyrics</b><span>Lines that aren't being sung are slightly blurred</span></div><input type="checkbox" id="optHqLyrics" /></label>
+          <label class="set-item toggle" data-k="high quality drift smooth background album art"><div><b>Smooth album-art drift</b><span>Drifts at your monitor's full refresh rate instead of the visualizer's</span></div><input type="checkbox" id="optHqDrift" /></label>
         </section>
 
         <section class="set-sec" data-sec="stream">

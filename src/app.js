@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.7.1": [
+    "New Optimization tab in Settings: frame rates, background behavior and quality switches all in one place",
+    "You can now turn off \"Stop checking Spotify while minimized\" if you want Sonquell kept up to date in the background (uses more requests)",
+  ],
   "0.7.0": [
     "New Speakers section in Settings: scan your network, see each speaker's brand, and link one. When Spotify says \"restricted device\" (Sonos especially), skip, pause and volume go straight to the linked speaker over your Wi-Fi. Nothing is linked by default",
   ],
@@ -204,7 +208,7 @@ const SHARED_CLIENT_ID = "9ca2dfa6f8784173983429d356f88b5d"; // Md's own app (5 
 const OLD_SHARED_IDS = ["e00e1e4f136e47569601afd3c9d04cde"];
 const DOWNLOAD_URL = "https://github.com/The1mdmzr/mds-music/releases/latest";
 const settings = Object.assign(
-  { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fpsViz: 60, fpsBg: 30, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, autoUpdate: true, freeMode: false, linkedSpeaker: null,
+  { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fpsViz: 60, fpsBg: 30, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, autoUpdate: true, freeMode: false, linkedSpeaker: null, idlePollStop: true,
     beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false, ecoBg: true, gamePause: true, hqBg: false, hqGlow: false, hqLyrics: false, hqDrift: false,
     overlay: false, ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100,
     songPopup: true, splash: true, bgStyle: "waves", fullLyrics: true, miniStyle: "full" },
@@ -223,7 +227,8 @@ const saveSettings = () => store.set("settings", settings);
 // Which settings each section's "Reset to default" puts back.
 const SECTION_DEFAULTS = {
   appearance: { theme: "glass", bgStyle: "waves", splash: true, songPopup: true, miniStyle: "full", beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", bgWave: true, glow: true, frosted: true },
-  visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100, fpsViz: 60, fpsBg: 30, pauseBg: false, ecoBg: true, gamePause: true, hqBg: false, hqGlow: false, hqLyrics: false, hqDrift: false },
+  visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100 },
+  optimization: { fpsViz: 60, fpsBg: 30, ecoBg: true, pauseBg: false, gamePause: true, idlePollStop: true, hqBg: false, hqGlow: false, hqLyrics: false, hqDrift: false },
   stream: { ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100 },
   playback: { freeMode: false, hideSpotify: true, openSpotify: true, clipboard: true, builtIn: false },
   speakers: { linkedSpeaker: null },
@@ -855,7 +860,7 @@ async function poll() {
   clearTimeout(pollTimer);
   // Minimized (or hidden) with nothing playing and no stream overlay: stop asking entirely.
   // Opening the window or pressing anything starts it again.
-  if (isHidden() && !player.playing && !overlayLive) { pollIdle = true; return; }
+  if (isHidden() && !player.playing && !overlayLive && settings.idlePollStop !== false) { pollIdle = true; return; }
   let delay = isHidden() && !overlayLive ? 20000 : !player.playing ? (appFocused ? 10000 : 15000) : appFocused || overlayLive ? 5000 : 9000;
   if (player.playing && player.duration) {
     const left = player.duration - currentProgress();
@@ -2291,7 +2296,7 @@ function syncSettingsUI() {
 
   $("overlayBox").hidden = !settings.overlay;
 }
-const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optEcoBg: "ecoBg", optHqBg: "hqBg", optHqGlow: "hqGlow", optHqLyrics: "hqLyrics", optHqDrift: "hqDrift", optGamePause: "gamePause", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optSplash: "splash", optFullLyrics: "fullLyrics" });
+const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optEcoBg: "ecoBg", optIdleStop: "idlePollStop", optHqBg: "hqBg", optHqGlow: "hqGlow", optHqLyrics: "hqLyrics", optHqDrift: "hqDrift", optGamePause: "gamePause", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optSplash: "splash", optFullLyrics: "fullLyrics" });
 
 // Applies side effects for settings that talk to the Rust side.
 function applySystemSettings(changed) {
