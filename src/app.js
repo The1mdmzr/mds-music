@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.7.3": [
+    "Fixed the full-screen visualizer showing the app through it with some styles (Ribbon, Bars, Circle, Particles)",
+  ],
   "0.7.2": [
     "Removed the \"Stop checking Spotify while minimized\" switch. It always stops, as before",
   ],

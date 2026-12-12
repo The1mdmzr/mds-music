@@ -436,6 +436,10 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.25); }
   border-radius: 0; border: 0; aspect-ratio: auto; cursor: none;
   animation: fullIn 0.6s var(--ease);
 }
+/* full screen covers the app completely; the windowed card is see-through on purpose, this isn't */
+.viz-card.full { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 22%, #07060a), #050407) !important; }
+body[data-theme="frost"] .viz-card.full { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 35%, #fff), #f4f1f8) !important; }
+.viz-card.gl.full { background: #000 !important; }
 @keyframes fullIn { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
 .viz-card.full .viz-expand { right: 24px; bottom: 24px; width: 40px; height: 40px; opacity: 0; cursor: pointer; }
 .viz-card.full:hover .viz-expand { opacity: 0.8; }
