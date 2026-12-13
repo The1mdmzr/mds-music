@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.7.6": [
+    "Song changes show up almost instantly when Spotify plays on this PC (Sonquell watches the Spotify app's window title, no extra requests until it changes)",
+    "Checks every 3 seconds again while Sonquell is on screen and playing",
+  ],
   "0.7.5": [
     "The next song shows up within about a second of the last one ending, even when Sonquell is in the background (it could take 3-9 seconds)",
   ],
@@ -827,6 +831,15 @@ async function shareCurrent() {
 const player = { item: null, playing: false, progress: 0, duration: 0, at: performance.now(), volume: 50, deviceId: null, deviceName: "", restricted: false };
 let pollTimer = null, pollBusy = false, pollAgain = false, pollIdle = false;
 let endChecks = { uri: null, n: 0 }; // quick re-checks used up at the end of the current song
+// The Spotify app on this PC changed its window title (new song, or paused): check right away, then
+// every half second until Spotify's web API catches up with the new song (it lags a second or more).
+let titleWatch = { uri: null, n: 0 }, titleAt = 0;
+listen("spotify-title", () => {
+  if (!auth || Date.now() - titleAt < 1200) return;
+  titleAt = Date.now();
+  titleWatch = { uri: player.item?.uri || null, n: 8, playing: player.playing };
+  pollSoon(250);
+});
 // minimized counts as hidden (WebView2 doesn't always tell the page it's minimized)
 let minimized = false;
 const isHidden = () => document.hidden || minimized;
@@ -879,12 +892,18 @@ async function poll() {
   // Minimized (or hidden) with nothing playing and no stream overlay: stop asking entirely.
   // Opening the window or pressing anything starts it again.
   if (isHidden() && !player.playing && !overlayLive) { pollIdle = true; return; }
-  let delay = isHidden() && !overlayLive ? 20000 : !player.playing ? (appFocused ? 10000 : 15000) : appFocused || overlayLive ? 5000 : 9000;
+  // while on screen and playing, every 3 s like before; the end-of-song and Spotify-app checks cover the rest
+  let delay = isHidden() && !overlayLive ? 20000 : !player.playing ? (appFocused ? 10000 : 15000) : appFocused ? 3000 : overlayLive ? 5000 : 9000;
   let endCheck = false;
+  // still waiting for the song (or play/pause) the Spotify app already switched to
+  if (titleWatch.n > 0) {
+    if (player.item?.uri !== titleWatch.uri || player.playing !== titleWatch.playing) titleWatch.n = 0;
+    else { titleWatch.n--; delay = Math.min(delay, 500); endCheck = true; }
+  }
   if (player.playing && player.duration) {
     const left = player.duration - currentProgress();
     if (left > 5000) endChecks.n = 0; // a song on repeat gets its quick checks again next time round
-    if (left > 0) {
+    if (endCheck) { /* already checking quickly */ } else if (left > 0) {
       // land just after the song ends, so the next one shows up right away
       if (left + 350 < delay) { delay = Math.max(700, left + 350); endCheck = true; }
     } else if (endChecks.uri === player.item?.uri ? endChecks.n < 4 : true) {

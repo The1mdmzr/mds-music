@@ -581,6 +581,22 @@ fn main() {
             overlay::start();
             #[cfg(windows)]
             spotify_window::start_watcher();
+            // tell the page the instant the Spotify app switches songs (or pauses), so it checks right away
+            #[cfg(windows)]
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let mut last = spotify_window::titles();
+                    loop {
+                        std::thread::sleep(Duration::from_millis(400));
+                        let now = spotify_window::titles();
+                        if now != last {
+                            last = now;
+                            let _ = handle.emit("spotify-title", ());
+                        }
+                    }
+                });
+            }
 
             Ok(())
         })

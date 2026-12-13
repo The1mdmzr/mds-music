@@ -9,6 +9,7 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetWindowTextW,
     BringWindowToTop, EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow,
     ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOWMINNOACTIVE,
 };
@@ -146,4 +147,33 @@ pub fn bring_to_front() -> bool {
         SetForegroundWindow(h);
     }
     true
+}
+
+unsafe extern "system" fn on_window_title(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    // cheap checks first: only Chromium-style windows with a title, then whether it's Spotify's
+    let mut cls = [0u16; 64];
+    let n = GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32);
+    if n <= 0 || !String::from_utf16_lossy(&cls[..n as usize]).starts_with("Chrome_WidgetWin") {
+        return 1;
+    }
+    let mut buf = [0u16; 512];
+    let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+    if len <= 0 || !is_spotify(hwnd) {
+        return 1;
+    }
+    let out = &mut *(lparam as *mut Vec<String>);
+    out.push(String::from_utf16_lossy(&buf[..len as usize]));
+    1
+}
+
+/// The Spotify app's window titles ("Artist - Song" while playing, "Spotify Premium" when paused).
+/// They change the moment the song does, long before Spotify's web API catches up, so Sonquell
+/// watches them to know when to look. Works while the window is hidden too.
+pub fn titles() -> String {
+    let mut v: Vec<String> = Vec::new();
+    unsafe {
+        EnumWindows(Some(on_window_title), &mut v as *mut Vec<String> as LPARAM);
+    }
+    v.sort();
+    v.join("\n")
 }
