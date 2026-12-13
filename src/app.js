@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.7.5": [
+    "The next song shows up within about a second of the last one ending, even when Sonquell is in the background (it could take 3-9 seconds)",
+  ],
   "0.7.4": [
     "Lyrics: found for many more songs (titles like \"- Remastered\", \"(feat. …)\" or \"Song / Part 2\" now match), picks the version with the right length",
     "Lyrics: no more endless \"Loading lyrics…\"; a failed load shows Try again instead of sticking as \"No lyrics found\" until restart",
@@ -823,6 +826,7 @@ async function shareCurrent() {
 // ---------- playback state ----------
 const player = { item: null, playing: false, progress: 0, duration: 0, at: performance.now(), volume: 50, deviceId: null, deviceName: "", restricted: false };
 let pollTimer = null, pollBusy = false, pollAgain = false, pollIdle = false;
+let endChecks = { uri: null, n: 0 }; // quick re-checks used up at the end of the current song
 // minimized counts as hidden (WebView2 doesn't always tell the page it's minimized)
 let minimized = false;
 const isHidden = () => document.hidden || minimized;
@@ -876,12 +880,22 @@ async function poll() {
   // Opening the window or pressing anything starts it again.
   if (isHidden() && !player.playing && !overlayLive) { pollIdle = true; return; }
   let delay = isHidden() && !overlayLive ? 20000 : !player.playing ? (appFocused ? 10000 : 15000) : appFocused || overlayLive ? 5000 : 9000;
+  let endCheck = false;
   if (player.playing && player.duration) {
     const left = player.duration - currentProgress();
-    // at least 2.5 s, or a song Spotify still reports as ending would be asked about every half second
-    if (left > 0) delay = Math.max(2500, Math.min(delay, left + 600));
+    if (left > 5000) endChecks.n = 0; // a song on repeat gets its quick checks again next time round
+    if (left > 0) {
+      // land just after the song ends, so the next one shows up right away
+      if (left + 350 < delay) { delay = Math.max(700, left + 350); endCheck = true; }
+    } else if (endChecks.uri === player.item?.uri ? endChecks.n < 4 : true) {
+      // the song should be over but Spotify still reports it (it often lags a second or two):
+      // look again every second, a few times only, instead of waiting a full 5-9 s
+      if (endChecks.uri !== player.item?.uri) endChecks = { uri: player.item?.uri, n: 0 };
+      endChecks.n++;
+      delay = 1000; endCheck = true;
+    }
   }
-  delay += Math.random() * 600; // spread friends' requests out a little
+  if (!endCheck) delay += Math.random() * 600; // spread friends' requests out a little
   if (pollAgain) { pollAgain = false; delay = 400; }
   if (Date.now() < rateLimitedUntil) delay = Math.max(delay, rateLimitedUntil - Date.now() + 500);
   pollTimer = setTimeout(poll, delay);
