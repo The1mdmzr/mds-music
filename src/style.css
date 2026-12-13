@@ -317,7 +317,9 @@ body.no-viz .cover-wrap { width: min(44vh, 100%, 340px); }
 }
 .bar { position: relative; flex: 1; height: 16px; cursor: pointer; }
 .bar::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 3px; border-radius: 3px; background: var(--track); transition: height 0.2s, top 0.2s; }
-.bar .fill { position: absolute; left: 0; top: 7px; height: 3px; border-radius: 3px; background: var(--strong); width: 0; transition: background 0.3s, height 0.2s, top 0.2s; }
+/* fill and knob move with transforms only, so a playing song never makes the page re-measure itself */
+.bar .fill { position: absolute; left: 0; top: 7px; height: 3px; border-radius: 3px; background: var(--strong); width: 100%; transform-origin: left center; transform: scaleX(0); transition: background 0.3s, height 0.2s, top 0.2s; }
+.bar .knob-rail { position: absolute; inset: 0; pointer-events: none; transform: translateX(0); }
 .bar .knob { position: absolute; top: 3px; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; background: var(--strong); left: 0; transform: scale(0); transition: transform 0.2s var(--ease); }
 .bar:hover::before, .bar.drag::before, .bar:hover .fill, .bar.drag .fill { height: 5px; top: 6px; }
 .bar:hover .knob, .bar.drag .knob { transform: scale(1); }
@@ -440,6 +442,8 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.25); }
 .viz-card.full { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 22%, #07060a), #050407) !important; }
 body[data-theme="frost"] .viz-card.full { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 35%, #fff), #f4f1f8) !important; }
 .viz-card.gl.full { background: #000 !important; }
+body.viz-full .bg, body.viz-full .bg-shade, body.viz-full #wave, body.viz-full .titlebar, body.viz-full .layout { visibility: hidden; }
+body.viz-full .bg { animation: none; }
 @keyframes fullIn { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
 .viz-card.full .viz-expand { right: 24px; bottom: 24px; width: 40px; height: 40px; opacity: 0; cursor: pointer; }
 .viz-card.full:hover .viz-expand { opacity: 0.8; }
@@ -665,6 +669,8 @@ body.free .bar:hover .knob { transform: scale(0); }
 .spk-row span { font-size: 12px; color: var(--sub); }
 .spk-row .spk-now { color: var(--accent); font-weight: 650; }
 .spk-row.linked { outline: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); }
+.dev-row span small { display: block; font-size: 11px; color: var(--sub); font-weight: 400; }
+.dev-row.restricted { opacity: 0.85; }
 .people-modal { width: min(500px, 94vw); max-height: 88vh; overflow-y: auto; }
 .pp-rescue { margin: 10px 0 6px; padding: 14px 16px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 18%, var(--field)); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 .pp-rescue-big { font-size: 20px; font-weight: 800; letter-spacing: 0.02em; color: var(--text); }

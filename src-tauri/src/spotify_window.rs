@@ -13,9 +13,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOWMINNOACTIVE,
 };
 
-/// Which process ids are Spotify, so the 2-second watcher doesn't open every
-/// visible window's process each time. Forgotten every minute (ids get reused).
-static PID_CACHE: Mutex<(Option<std::time::Instant>, Vec<(u32, bool)>)> = Mutex::new((None, Vec::new()));
+/// Which process ids are Spotify, so the 2-second watcher doesn't open every visible window's
+/// process each time. "Is Spotify" is kept a minute, "isn't" only 10 seconds (ids get reused, and a
+/// Spotify that just started mustn't stay unrecognised), and a process that couldn't be checked isn't kept.
+static PID_CACHE: Mutex<Vec<(u32, bool, std::time::Instant)>> = Mutex::new(Vec::new());
 
 unsafe fn is_spotify(hwnd: HWND) -> bool {
     let mut pid = 0u32;
@@ -24,30 +25,33 @@ unsafe fn is_spotify(hwnd: HWND) -> bool {
         return false;
     }
     let mut cache = PID_CACHE.lock().unwrap_or_else(|p| p.into_inner());
-    if cache.0.map_or(true, |t| t.elapsed() > Duration::from_secs(60)) {
-        cache.0 = Some(std::time::Instant::now());
-        cache.1.clear();
-    }
-    if let Some(&(_, yes)) = cache.1.iter().find(|(p, _)| *p == pid) {
+    cache.retain(|(_, yes, at)| at.elapsed() < Duration::from_secs(if *yes { 60 } else { 10 }));
+    if let Some(&(_, yes, _)) = cache.iter().find(|(p, _, _)| *p == pid) {
         return yes;
     }
-    let yes = process_is_spotify(pid);
-    cache.1.push((pid, yes));
-    yes
+    match process_is_spotify(pid) {
+        Some(yes) => {
+            cache.push((pid, yes, std::time::Instant::now()));
+            yes
+        }
+        None => false,
+    }
 }
 
-unsafe fn process_is_spotify(pid: u32) -> bool {
+/// Some(true/false) once the process was looked at; None if Windows wouldn't say.
+unsafe fn process_is_spotify(pid: u32) -> Option<bool> {
     let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
     if process.is_null() {
-        return false;
+        return None;
     }
     let mut buf = [0u16; 1024];
     let mut len = buf.len() as u32;
     let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) != 0;
     CloseHandle(process);
-    ok && String::from_utf16_lossy(&buf[..len as usize])
-        .to_ascii_lowercase()
-        .ends_with("\\spotify.exe")
+    if !ok {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase().ends_with("\\spotify.exe"))
 }
 
 unsafe extern "system" fn on_window(hwnd: HWND, lparam: LPARAM) -> BOOL {

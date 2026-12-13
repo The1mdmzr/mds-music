@@ -154,10 +154,22 @@ use std::time::{Duration, Instant};
 /// Opens the Spotify login page in the default browser and waits for Spotify
 /// to redirect back to http://127.0.0.1:8888/callback. Returns the query string
 /// (code, state or error) so the UI can finish the PKCE login.
+/// Each login gets a number; starting a new one makes an older one that's still waiting give up
+/// and free the port (closing the browser mid-login used to block logging in for 5 minutes).
+static LOGIN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[tauri::command(async)]
 fn spotify_login(auth_url: String) -> Result<String, String> {
-    let listener = TcpListener::bind("127.0.0.1:8888")
-        .map_err(|e| format!("Port 8888 is in use, close whatever is using it and try again ({e})"))?;
+    let me = LOGIN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    // the older login checks every 100 ms, so the port frees up almost right away
+    let mut tries = 0;
+    let listener = loop {
+        match TcpListener::bind("127.0.0.1:8888") {
+            Ok(l) => break l,
+            Err(_) if tries < 25 => { tries += 1; std::thread::sleep(Duration::from_millis(100)); }
+            Err(e) => return Err(format!("Port 8888 is in use, close whatever is using it and try again ({e})")),
+        }
+    };
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     open::that(&auth_url).map_err(|e| format!("Could not open the browser: {e}"))?;
 
@@ -193,6 +205,9 @@ fn spotify_login(auth_url: String) -> Result<String, String> {
                 return Ok(query);
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if LOGIN_GEN.load(Ordering::SeqCst) != me {
+                    return Err("cancelled".into());
+                }
                 if Instant::now() > deadline {
                     return Err("Login timed out".into());
                 }

@@ -37,6 +37,15 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.7.4": [
+    "Lyrics: found for many more songs (titles like \"- Remastered\", \"(feat. …)\" or \"Song / Part 2\" now match), picks the version with the right length",
+    "Lyrics: no more endless \"Loading lyrics…\"; a failed load shows Try again instead of sticking as \"No lyrics found\" until restart",
+    "Log in works again right away if you closed the browser mid-login (it used to say port 8888 was in use for 5 minutes)",
+    "Device list explains Sonos and other restricted speakers instead of just greying them out",
+    "Hide Spotify window recognises a freshly started Spotify within seconds",
+    "Full-screen visualizer: the app behind it stops drawing, saving GPU",
+    "Progress bar moves more cheaply",
+  ],
   "0.7.3": [
     "Fixed the full-screen visualizer showing the app through it with some styles (Ribbon, Bars, Circle, Particles)",
   ],
@@ -287,10 +296,11 @@ function toast(msg, action) {
 const b64url = (bytes) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-let loginPending = false;
+// Clicking Log in again (say the browser tab was closed) starts over; the older wait is cancelled.
+let loginTry = 0;
 async function login() {
   if (!termsAccepted()) return showTerms();
-  if (loginPending) { toast("Finish logging in in your browser"); return; }
+  const mine = ++loginTry;
   if (!settings.clientId) { toast("Paste your Client ID first"); $("clientId").focus(); return; }
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(64)));
   const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
@@ -306,7 +316,6 @@ async function login() {
   });
 
   $("btnLogin").textContent = "Waiting…";
-  loginPending = true;
   try {
     const q = new URLSearchParams(await invoke("spotify_login", { authUrl: url }));
     if (q.get("error")) throw new Error("Spotify said: " + q.get("error"));
@@ -321,10 +330,9 @@ async function login() {
     toast("Logged in");
     await onLoggedIn();
   } catch (e) {
-    toast(String(e.message || e));
+    if (mine === loginTry) toast(String(e.message || e)); // an older, replaced login says nothing
   } finally {
-    loginPending = false;
-    renderAccount();
+    if (mine === loginTry) renderAccount();
   }
 }
 
@@ -956,10 +964,22 @@ async function openDevices(ev) {
     b.className = "dev-row" + (d.is_active ? " active" : "");
     b.innerHTML = `<svg viewBox="0 0 24 24">${DEVICE_ICONS[d.type] || DEVICE_ICONS.Speaker}</svg><span></span>`;
     b.querySelector("span").textContent = d.name;
-    if (d.is_restricted) b.disabled = true;
+    // Spotify won't move music to these from apps, but a linked speaker is still controlled from here
+    const l = settings.linkedSpeaker;
+    const linked = d.is_restricted && !!l && (l.kind === "sonos" || sameName(l.name, d.name));
+    if (d.is_restricted) {
+      b.classList.add("restricted");
+      const note = document.createElement("small");
+      note.textContent = linked ? (d.is_active ? "Controlled through Speakers" : "Start it from your phone, then control it here") : "Start it from its own app";
+      b.querySelector("span").append(note);
+    }
     b.addEventListener("click", async (e) => {
       e.stopPropagation();
       menu.classList.remove("open");
+      if (d.is_restricted) {
+        return toast(d.is_active ? (linked ? `Playing on ${d.name}. Skip, pause and volume go straight to it` : `Spotify won't let apps control ${d.name}. Link it in Settings > Speakers`)
+          : `Spotify won't let apps move music to ${d.name}. Start it from your phone or its app${linked ? ", then control it here" : ""}`);
+      }
       try {
         await api("/me/player", { method: "PUT", body: { device_ids: [d.id], play: player.playing } });
         player.deviceId = d.id; player.deviceName = d.name; renderPlayer();
@@ -1127,8 +1147,8 @@ function tickProgress() {
     const pct = player.duration ? (pos / player.duration) * 100 : 0;
     if (Math.abs(pct - lastPct) > 0.02) {
       lastPct = pct;
-      $("progressFill").style.width = pct + "%";
-      $("progressKnob").style.left = pct + "%";
+      $("progressFill").style.transform = `scaleX(${pct / 100})`;
+      $("progressKnob").style.transform = `translateX(${pct}%)`;
     }
     const now = fmt(pos), total = fmt(player.duration);
     if (now !== lastNow) $("timeNow").textContent = lastNow = now;
@@ -1292,8 +1312,8 @@ function bindSeek() {
   const bar = $("progressBar");
   const pctAt = (e) => { const r = bar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
   const show = (p) => {
-    $("progressFill").style.width = p * 100 + "%";
-    $("progressKnob").style.left = p * 100 + "%";
+    $("progressFill").style.transform = `scaleX(${p})`;
+    $("progressKnob").style.transform = `translateX(${p * 100}%)`;
     $("timeNow").textContent = fmt(p * player.duration);
   };
   bar.addEventListener("pointerdown", (e) => {
@@ -1350,27 +1370,67 @@ function parseLrc(text) {
   return out.sort((a, b) => a.t - b.t);
 }
 
-async function fetchLyrics(item) {
-  if (lyricsCache.has(item.uri)) return lyricsCache.get(item.uri);
-  const base = { track_name: item.name, artist_name: item.artists?.[0]?.name || "" };
-  let j = null;
+// Titles on Spotify often carry extras LRCLIB doesn't have: "- Remastered 2011", "(feat. X)", "[Live]", "- Radio Edit"
+function cleanTitle(t) {
+  return String(t || "")
+    .replace(/\s+-\s+.*$/, "")                              // "Song - Remastered 2009", "Song - Live at ..."
+    .replace(/\s*[([](feat|ft|with|prod)\.?\s[^)\]]*[)\]]/gi, "") // "(feat. X)", "[with Y]"
+    .replace(/\s*[([][^)\]]*(remaster|version|edit|mix|live|mono|stereo|deluxe|bonus|explicit|clean)[^)\]]*[)\]]/gi, "")
+    .replace(/\s*\/\s*/g, "/")                               // "Weird Fishes / Arpeggi" -> "Weird Fishes/Arpeggi"
+    .trim();
+}
+
+// One lyrics site request with a time limit. Returns { ok, status, json } and never throws.
+async function lrclib(path, params) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 8000);
   try {
-    const r = await fetch("https://lrclib.net/api/get?" + new URLSearchParams({
-      ...base, album_name: item.album?.name || "", duration: Math.round(item.duration_ms / 1000),
-    }));
-    if (r.ok) j = await r.json();
-  } catch {}
-  if (!j || (!j.syncedLyrics && !j.plainLyrics && !j.instrumental)) {
-    try {
-      const r = await fetch("https://lrclib.net/api/search?" + new URLSearchParams(base));
-      if (r.ok) { const list = await r.json(); j = list.find((x) => x.syncedLyrics) || list.find((x) => x.plainLyrics) || null; }
-    } catch {}
+    const r = await fetch(`https://lrclib.net/api/${path}?` + new URLSearchParams(params), { signal: ctl.signal });
+    return { ok: r.ok, status: r.status, json: r.ok ? await r.json() : null };
+  } catch { return { ok: false, status: 0, json: null }; }
+  finally { clearTimeout(timer); }
+}
+
+const lyricsPending = new Map(); // the panel and full-screen lyrics share one request per song
+function fetchLyrics(item) {
+  if (lyricsCache.has(item.uri)) return Promise.resolve(lyricsCache.get(item.uri));
+  if (lyricsPending.has(item.uri)) return lyricsPending.get(item.uri);
+  const p = findLyrics(item).finally(() => lyricsPending.delete(item.uri));
+  lyricsPending.set(item.uri, p);
+  return p;
+}
+
+async function findLyrics(item) {
+  if (item.type === "episode") return { none: "No lyrics for podcasts" };
+  const artist = item.artists?.[0]?.name || "";
+  const secs = Math.round((item.duration_ms || 0) / 1000);
+  const title = item.name || "", clean = cleanTitle(title);
+  const usable = (j) => j && (j.syncedLyrics || j.plainLyrics || j.instrumental);
+  let failed = false; // a request that didn't get an answer (offline, slow, site down) – don't remember "no lyrics"
+  const tryGet = async (name) => {
+    const r = await lrclib("get", { track_name: name, artist_name: artist, album_name: item.album?.name || "", duration: secs });
+    if (!r.ok && r.status !== 404) failed = true;
+    return usable(r.json) ? r.json : null;
+  };
+  let j = await tryGet(title);
+  if (!j && clean && clean !== title) j = await tryGet(clean);
+  if (!j) {
+    // search, then take the closest length (a different-length match is usually another version), synced first
+    const r = await lrclib("search", { track_name: clean || title, artist_name: artist });
+    if (!r.ok) failed = true;
+    const list = (Array.isArray(r.json) ? r.json : []).filter((x) => usable(x) && (!secs || !x.duration || Math.abs(x.duration - secs) <= 8));
+    list.sort((a, b) => (!!b.syncedLyrics - !!a.syncedLyrics) || Math.abs((a.duration || secs) - secs) - Math.abs((b.duration || secs) - secs));
+    j = list[0] || null;
   }
   const res = j?.instrumental ? { instrumental: true }
     : j?.syncedLyrics ? { synced: parseLrc(j.syncedLyrics) }
     : j?.plainLyrics ? { plain: j.plainLyrics }
+    : failed ? { error: true }
     : null;
-  lyricsCache.set(item.uri, res);
+  if (!res?.error) {
+    lyricsCache.set(item.uri, res);
+    if (lyricsCache.size > 60) lyricsCache.delete(lyricsCache.keys().next().value);
+  }
   return res;
 }
 
@@ -1394,7 +1454,17 @@ async function showLyrics() {
   if (lyricsFor !== item.uri || !lyricsOpen) return;
   const box = $("lyricsLines");
   if (!res) return lyricsMessage("No lyrics found for this song");
+  if (res.none) return lyricsMessage(res.none);
+  if (res.error) {
+    lyricsMessage("Couldn't load lyrics. Check your connection");
+    const b = document.createElement("button");
+    b.className = "pill"; b.textContent = "Try again";
+    b.addEventListener("click", showLyrics);
+    $("lyricsLines").firstChild.append(document.createElement("br"), b);
+    return;
+  }
   if (res.instrumental) return lyricsMessage("Instrumental");
+  if (res.synced && !res.synced.length) return lyricsMessage("No lyrics found for this song");
   box.replaceChildren();
   if (res.synced) {
     box.className = "lyrics-lines";
@@ -1406,6 +1476,7 @@ async function showLyrics() {
       d.addEventListener("click", async () => {
         player.progress = l.t; player.at = performance.now();
         if (settings.freeMode) return needsPremium("Jumping to a lyric");
+        if (await viaSpeaker("seek", Math.round(l.t / 1000))) return;
         try { await api("/me/player/seek", { method: "PUT", query: { position_ms: Math.round(l.t) } }); } catch (e) { toast(e.message); }
       });
       box.append(d);
@@ -1456,6 +1527,9 @@ async function setVizFull(on) {
   // frosted panels trap fixed elements, so the card moves to <body> while full screen
   if (on) document.body.append(card); else document.querySelector(".stage").append(card);
   card.classList.toggle("full", on);
+  // nothing behind full screen gets drawn while it's covered
+  document.body.classList.toggle("viz-full", on);
+  applyAppearance();
   $("vizLyrics").hidden = !(on && settings.fullLyrics);
   if (on && settings.fullLyrics) loadFullLyrics();
   try { await appWindow.setFullscreen(on); } catch {}
@@ -1471,6 +1545,8 @@ async function loadFullLyrics() {
   const res = await fetchLyrics(item).catch(() => null);
   if (fullLyr.uri !== item.uri) return;
   fullLyr.lines = res?.synced || [];
+  // the lyrics site didn't answer: try again in a bit while this song is still on full screen
+  if (res?.error) setTimeout(() => { if (vizFull && settings.fullLyrics && player.item?.uri === item.uri) loadFullLyrics(); }, 15000);
 }
 function syncFullLyrics(pos) {
   const L = fullLyr.lines;
@@ -2262,7 +2338,7 @@ function applyAppearance() {
   const paused = (settings.pauseBg && background) || (settings.gamePause && gameRunning && !vizFull) || minimized;
   Viz.setPaused(paused);
   document.body.classList.toggle("still", !!paused);
-  Viz.configure({ background: settings.bgWave, visualizer: settings.visualizer });
+  Viz.configure({ background: settings.bgWave && !vizFull, visualizer: settings.visualizer });
   tellRust("set_audio_source", { spotifyOnly: settings.audioSource === "spotify" });
   tellRust("set_overlay", { on: !!settings.overlay });
   // audio capture only runs while something on screen uses it, and only as often as it's drawn
