@@ -37,6 +37,9 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.7.9": [
+    "Security: the build that makes Sonquell's updates now uses locked, exact versions of its tools",
+  ],
   "0.7.8": [
     "Update log in Settings > Updates: every version's changes, newest first",
     "Security: speaker controls only ever go to addresses inside your home network",

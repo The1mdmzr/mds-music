@@ -1475,7 +1475,7 @@ dependencies = [
 
 [[package]]
 name = "glass-player"
-version = "0.7.8"
+version = "0.7.9"
 dependencies = [
  "arboard",
  "cpal",
