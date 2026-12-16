@@ -52,6 +52,16 @@ fn origin(url: &str) -> Option<String> {
     Some(format!("http://{}", rest.split('/').next()?))
 }
 
+/// Only addresses inside a home network (192.168.x, 10.x, 172.16-31.x, 169.254.x). Speaker
+/// answers and linked speakers are checked against this, so nothing can point Sonquell at the internet.
+fn is_lan_url(url: &str) -> bool {
+    let Some(host) = url.strip_prefix("http://").and_then(|r| r.split(['/', ':']).next()) else { return false };
+    match host.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => ip.is_private() || ip.is_link_local(),
+        Err(_) => false,
+    }
+}
+
 fn agent(secs: u64) -> ureq::Agent {
     ureq::AgentBuilder::new().timeout(Duration::from_secs(secs)).build()
 }
@@ -85,6 +95,9 @@ fn ssdp_locations() -> Vec<String> {
 }
 
 fn describe(location: &str) -> Option<Speaker> {
+    if !is_lan_url(location) {
+        return None;
+    }
     let xml = agent(2).get(location).call().ok()?.into_string().ok()?;
     let dev_type = tag(&xml, "deviceType").to_lowercase();
     let name = tag(&xml, "friendlyName");
@@ -103,6 +116,9 @@ fn describe(location: &str) -> Option<Speaker> {
         }
         if !url.starts_with("http") {
             url = format!("{base}{}{url}", if url.starts_with('/') { "" } else { "/" });
+        }
+        if !is_lan_url(&url) {
+            continue;
         }
         if t.contains("AVTransport") && avt.is_empty() {
             avt = url;
@@ -170,7 +186,7 @@ pub fn speaker_command(kind: String, room: String, avt: String, rc: String, acti
     match kind.as_str() {
         "sonos" => crate::sonos::sonos_command(room, action, value),
         "upnp" => {
-            if !avt.starts_with("http://") {
+            if !is_lan_url(&avt) {
                 return Err("This speaker can't be controlled from here".into());
             }
             let i = "<InstanceID>0</InstanceID>";
@@ -183,7 +199,7 @@ pub fn speaker_command(kind: String, room: String, avt: String, rc: String, acti
                     let s = value.unwrap_or(0);
                     soap(&avt, "AVTransport", "Seek", &format!("{i}<Unit>REL_TIME</Unit><Target>{}:{:02}:{:02}</Target>", s / 3600, (s / 60) % 60, s % 60))
                 }
-                "volume" if rc.starts_with("http://") => soap(&rc, "RenderingControl", "SetVolume", &format!("{i}<Channel>Master</Channel><DesiredVolume>{}</DesiredVolume>", value.unwrap_or(0).min(100))),
+                "volume" if is_lan_url(&rc) => soap(&rc, "RenderingControl", "SetVolume", &format!("{i}<Channel>Master</Channel><DesiredVolume>{}</DesiredVolume>", value.unwrap_or(0).min(100))),
                 "volume" => Err("This speaker doesn't take volume from here".into()),
                 _ => Err("Unknown speaker command".into()),
             }
@@ -202,6 +218,11 @@ mod tests {
         assert_eq!(brand_of("Google Inc. Chromecast Audio"), Some("Google"));
         assert_eq!(brand_of("Denon HEOS 1"), Some("Denon HEOS"));
         assert_eq!(brand_of("Netgear Router"), None);
+        assert!(is_lan_url("http://192.168.1.20:1400/MediaRenderer/AVTransport/Control"));
+        assert!(is_lan_url("http://10.0.0.5/x"));
+        assert!(!is_lan_url("http://8.8.8.8/x"));
+        assert!(!is_lan_url("http://evil.com/x"));
+        assert!(!is_lan_url("https://192.168.1.2/x"));
         assert_eq!(tag("<root><friendlyName>Kitchen &amp; Bar</friendlyName></root>", "friendlyName"), "Kitchen & Bar");
     }
 }

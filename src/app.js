@@ -37,6 +37,12 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.7.8": [
+    "Update log in Settings > Updates: every version's changes, newest first",
+    "Security: speaker controls only ever go to addresses inside your home network",
+    "Security: settings codes from friends can only set sensible values",
+    "The stream overlay limits how many viewers can connect at once",
+  ],
   "0.7.7": [
     "Security: the stream overlay only answers your own PC by name, so a website can't peek at what you're playing",
     "Security: Sonquell only loads code and data from Spotify, the lyrics site and itself",
@@ -1472,6 +1478,26 @@ async function findLyrics(item) {
   return res;
 }
 
+// Settings > Updates: every version's changes, newest first; the installed one is open and marked
+async function renderUpdateLog() {
+  const now = await invoke("app_version").catch(() => "");
+  const num = (v) => v.split(".").map(Number);
+  const versions = Object.keys(CHANGELOG).sort((a, b) => { const x = num(a), y = num(b); return y[0] - x[0] || y[1] - x[1] || y[2] - x[2]; });
+  const box = $("updateLog");
+  box.innerHTML = "";
+  versions.forEach((v, i) => {
+    const d = document.createElement("details");
+    if (v === now || (!versions.includes(now) && i === 0)) d.open = true;
+    const sum = document.createElement("summary");
+    sum.textContent = "Version " + v;
+    if (v === now) sum.append(el("span", "ul-now", "Installed"));
+    const ul = document.createElement("ul");
+    for (const line of CHANGELOG[v]) ul.append(el("li", null, line));
+    d.append(sum, ul);
+    box.append(d);
+  });
+}
+
 function lyricsMessage(text) {
   const box = $("lyricsLines");
   box.className = "lyrics-lines";
@@ -2475,7 +2501,17 @@ function importSettings() {
     if (!raw.startsWith("SONQUELL-")) throw 0;
     const data = JSON.parse(atob(raw.slice(9)));
     const changed = [];
-    for (const k of EXPORT_KEYS) if (k in data && typeof data[k] === typeof settings[k]) { settings[k] = data[k]; changed.push(k); }
+    // a code from someone else: only sensible values get in
+    const okVal = (k, v) => {
+      if (typeof v !== typeof settings[k]) return false;
+      if (k === "fpsViz" || k === "fpsBg") return v === 30 || v === 60;
+      if (k === "gain") return v >= 50 && v <= 200;
+      if (k === "blur") return v >= 0 && v <= 40;
+      if (k === "accentColor" || k === "vizCustom") return /^#[0-9a-f]{6}$/i.test(v);
+      if (typeof v === "string") return v.length <= 40 && /^[\w-]+$/.test(v);
+      return true;
+    };
+    for (const k of EXPORT_KEYS) if (k in data && okVal(k, data[k])) { settings[k] = data[k]; changed.push(k); }
     if (!changed.length) throw 0;
     saveSettings(); applyAppearance(); applySystemSettings(changed); syncSettingsUI();
     $("importCode").value = "";
@@ -2574,6 +2610,7 @@ function bindUI() {
   renderSpeakers();
   $("btnUpdate").addEventListener("click", installUpdate);
   $("btnWnClose").addEventListener("click", () => $("whatsNew").classList.remove("open"));
+  renderUpdateLog();
   $("whatsNew").addEventListener("click", (e) => { if (e.target.id === "whatsNew") $("whatsNew").classList.remove("open"); });
   $("btnCheckUpdate").addEventListener("click", async () => {
     await checkForUpdate({ manual: true });

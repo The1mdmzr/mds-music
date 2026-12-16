@@ -89,6 +89,8 @@ fn state_json() -> String {
 
 /// The Host header (minus port) must be this PC: 127.0.0.1, localhost, [::1] or localtest.me
 /// (the name TikTok LIVE Studio accepts, which also points at 127.0.0.1).
+static LIVE_STREAMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn host_allowed(req: &str) -> bool {
     let Some(host) = req.lines().find_map(|l| {
         let (k, v) = l.split_once(':')?;
@@ -122,6 +124,19 @@ fn handle(mut s: TcpStream) {
     }
 
     if path == "/events" {
+        // a few viewers at most (OBS, TikTok, a preview); refuse a flood of connections
+        if LIVE_STREAMS.fetch_add(1, Ordering::SeqCst) >= 8 {
+            LIVE_STREAMS.fetch_sub(1, Ordering::SeqCst);
+            let _ = s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return;
+        }
+        struct Done;
+        impl Drop for Done {
+            fn drop(&mut self) {
+                LIVE_STREAMS.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let _done = Done;
         // one open connection, ~30 updates a second
         let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n";
         if s.write_all(head.as_bytes()).is_err() {

@@ -662,6 +662,14 @@ body.free .bar:hover .knob { transform: scale(0); }
 
 /* ---------- more people ---------- */
 .acct-buttons { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.update-log { display: flex; flex-direction: column; gap: 6px; }
+.update-log details { border-radius: 10px; background: var(--field); padding: 0 12px; }
+.update-log summary { cursor: pointer; list-style: none; padding: 10px 0; font-weight: 650; font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
+.update-log summary::-webkit-details-marker { display: none; }
+.update-log summary::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 1.5px solid var(--sub); border-bottom: 1.5px solid var(--sub); transform: rotate(45deg); transition: transform 0.2s; }
+.update-log details[open] summary::after { transform: rotate(-135deg); }
+.update-log .ul-now { font-size: 11px; font-weight: 650; padding: 2px 7px; border-radius: 999px; background: var(--accent); color: #fff; }
+.update-log ul { margin: 0 0 10px; padding-left: 18px; color: var(--sub); font-size: 12.5px; line-height: 1.5; }
 .spk-list { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
 .spk-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: var(--field); }
 .spk-row .spk-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
