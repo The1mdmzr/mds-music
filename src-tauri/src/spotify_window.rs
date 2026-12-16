@@ -9,7 +9,7 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindowTextW,
+    GetClassNameW, GetWindowTextW, IsWindow,
     BringWindowToTop, EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow,
     ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOWMINNOACTIVE,
 };
@@ -100,7 +100,10 @@ pub fn restore_all() {
     if let Ok(mut list) = HIDDEN.lock() {
         for h in list.drain(..) {
             unsafe {
-                ShowWindow(h as HWND, SW_SHOWMINNOACTIVE);
+                // a closed window's handle can be reused by another app's window; only show Spotify's
+                if IsWindow(h as HWND) != 0 && is_spotify(h as HWND) {
+                    ShowWindow(h as HWND, SW_SHOWMINNOACTIVE);
+                }
             }
         }
     }

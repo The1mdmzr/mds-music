@@ -37,6 +37,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.8.0": [
+    "Stream overlay hardened: survives broken, huge and flooding requests (tested with hundreds of bad ones), and a viewer that stops reading can't tie it up",
+    "Turning off Hide Spotify window can no longer accidentally show another app's window",
+  ],
   "0.7.9": [
     "Security: the build that makes Sonquell's updates now uses locked, exact versions of its tools",
   ],
