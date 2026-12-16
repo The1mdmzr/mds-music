@@ -87,6 +87,23 @@ fn state_json() -> String {
     )
 }
 
+/// The Host header (minus port) must be this PC: 127.0.0.1, localhost, [::1] or localtest.me
+/// (the name TikTok LIVE Studio accepts, which also points at 127.0.0.1).
+fn host_allowed(req: &str) -> bool {
+    let Some(host) = req.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim().eq_ignore_ascii_case("host").then(|| v.trim().to_ascii_lowercase())
+    }) else {
+        return false;
+    };
+    let name = if host.starts_with('[') {
+        host.split(']').next().map(|h| format!("{h}]")).unwrap_or_default()
+    } else {
+        host.split(':').next().unwrap_or("").to_string()
+    };
+    matches!(name.as_str(), "127.0.0.1" | "localhost" | "[::1]" | "localtest.me")
+}
+
 fn handle(mut s: TcpStream) {
     let _ = s.set_nonblocking(false);
     let _ = s.set_nodelay(true);
@@ -96,6 +113,13 @@ fn handle(mut s: TcpStream) {
     let req = String::from_utf8_lossy(&buf[..n]);
     let path = req.split_whitespace().nth(1).unwrap_or("/");
     let path = path.split('?').next().unwrap_or("/");
+
+    // Only answer requests addressed to this PC by name. A web page that points its own domain at
+    // 127.0.0.1 (DNS rebinding) sends its domain here, so it gets nothing.
+    if !host_allowed(&req) {
+        let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
 
     if path == "/events" {
         // one open connection, ~30 updates a second
@@ -125,4 +149,19 @@ fn handle(mut s: TcpStream) {
     );
     let _ = s.write_all(head.as_bytes());
     let _ = s.write_all(body.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::host_allowed;
+    #[test]
+    fn hosts() {
+        assert!(host_allowed("GET / HTTP/1.1\r\nHost: 127.0.0.1:8899\r\n\r\n"));
+        assert!(host_allowed("GET / HTTP/1.1\r\nhost: localtest.me:8899\r\n\r\n"));
+        assert!(host_allowed("GET / HTTP/1.1\r\nHost: [::1]:8899\r\n\r\n"));
+        assert!(host_allowed("GET / HTTP/1.1\r\nHost: LOCALHOST\r\n\r\n"));
+        assert!(!host_allowed("GET / HTTP/1.1\r\nHost: evil-site.com:8899\r\n\r\n"));
+        assert!(!host_allowed("GET / HTTP/1.1\r\nHost: localtest.me.evil.com\r\n\r\n"));
+        assert!(!host_allowed("GET / HTTP/1.1\r\n\r\n"));
+    }
 }

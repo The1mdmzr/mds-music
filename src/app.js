@@ -37,6 +37,11 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.7.7": [
+    "Security: the stream overlay only answers your own PC by name, so a website can't peek at what you're playing",
+    "Security: Sonquell only loads code and data from Spotify, the lyrics site and itself",
+    "Updated libraries with known security fixes",
+  ],
   "0.7.6": [
     "Song changes show up almost instantly when Spotify plays on this PC (Sonquell watches the Spotify app's window title, no extra requests until it changes)",
     "Checks every 3 seconds again while Sonquell is on screen and playing",
