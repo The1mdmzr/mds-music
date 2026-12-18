@@ -45,6 +45,8 @@ const Viz = (() => {
         const dark = accentShown.map((v) => v * 0.55);
         return { blend: "source-over", fill: accentShown, line: dark, bgAlpha: 0.5, cardLine: dark, cardAlpha: 0.85 };
       }
+      // red and green with gold highlights, whatever the album art is
+      case "christmas": return { blend: "lighter", fill: [210, 40, 52], fill2: [40, 170, 90], line: [255, 214, 140], bgAlpha: 0.9, cardLine: [255, 214, 140], cardAlpha: 1 };
       default: return { blend: "lighter", fill: accentShown, line: mix(accentShown, WHITE, 0.55), bgAlpha: 1, cardLine: mix(accentShown, WHITE, 0.6), cardAlpha: 1 };
     }
   }
@@ -71,6 +73,7 @@ const Viz = (() => {
   let bgStyle = "waves";
   const stars = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), z: 0.2 + Math.random() * 0.8, p: Math.random() * 6.28 }));
   const shooting = [];
+  const flakes = Array.from({ length: 160 }, () => ({ x: Math.random(), y: Math.random(), z: 0.25 + Math.random() * 0.75, p: Math.random() * 6.28 }));
   const bokeh = Array.from({ length: 26 }, () => ({ x: Math.random(), y: Math.random(), r: 0.02 + Math.random() * 0.07, v: 0.3 + Math.random(), p: Math.random() * 6.28, h: Math.random() }));
   function drawBgAlt(L) {
     const g = bg.ctx, W = bg.w, H = bg.h;
@@ -111,6 +114,21 @@ const Viz = (() => {
         const gr = g.createRadialGradient(x, y, 0, x, y, r);
         gr.addColorStop(0, rgba(c, 0.18 * a)); gr.addColorStop(0.7, rgba(c, 0.1 * a)); gr.addColorStop(1, rgba(c, 0));
         g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+      }
+    } else if (bgStyle === "snow") {
+      // a soft colored glow low down, and snow that falls faster with the music and sparkles on the hi-hats
+      const glowC = L.fill2 || L.fill;
+      const gl = g.createLinearGradient(0, H * 0.55, 0, H);
+      gl.addColorStop(0, rgba(glowC, 0)); gl.addColorStop(1, rgba(glowC, (0.14 + beat * 0.12) * a));
+      g.fillStyle = gl; g.fillRect(0, H * 0.55, W, H * 0.45);
+      const speed = 0.00045 * (1 + lv.level * 1.6);
+      for (const f of flakes) {
+        f.y += speed * f.z * (0.6 + f.z);
+        f.x += Math.sin(t * 0.6 + f.p) * 0.00025 * f.z;
+        if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
+        const r = (0.9 + f.z * 2.2) * (1 + hit.hat * 0.35) * (W / 900 + 0.5);
+        g.fillStyle = rgba(WHITE, (0.25 + f.z * 0.55) * a * (0.8 + hit.hat * 0.2));
+        g.beginPath(); g.arc(((f.x % 1) + 1) % 1 * W, f.y * H, r, 0, Math.PI * 2); g.fill();
       }
     } else if (bgStyle === "grid") {
       const hz = H * 0.58, c = L.fill;

@@ -117,6 +117,35 @@ body[data-theme="bloodmoon"] {
            linear-gradient(180deg, rgba(20, 2, 4, 0.4), rgba(8, 0, 2, 0.8));
   --title-glow: 0 0 14px rgba(255, 50, 50, 0.45);
 }
+body[data-theme="christmas"] {
+  --pop: rgba(8, 22, 14, 0.97);
+  --panel: rgba(10, 32, 20, 0.34);
+  --panel-solid: rgba(9, 28, 18, 0.9);
+  --page: #06120b;
+  --bg-filter: saturate(1.1) brightness(0.4);
+  --shade: radial-gradient(70% 55% at 85% 0%, rgba(220, 40, 50, 0.32), transparent 70%),
+           radial-gradient(60% 50% at 10% 100%, rgba(255, 200, 110, 0.14), transparent 70%),
+           linear-gradient(180deg, rgba(4, 22, 12, 0.45), rgba(2, 12, 7, 0.8));
+  --title-glow: 0 0 14px rgba(255, 205, 120, 0.45);
+}
+/* a string of lights under the title bar: two still layers that swap a couple of times a second
+   (stepped, so it only changes when they swap instead of redrawing every frame) */
+body[data-theme="christmas"] .titlebar::before, body[data-theme="christmas"] .titlebar::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -3px; height: 7px; pointer-events: none;
+  background:
+    radial-gradient(circle 2.4px at 12px 3.5px, #ff4a4a 85%, transparent),
+    radial-gradient(circle 2.4px at 40px 3.5px, #ffd36a 85%, transparent),
+    radial-gradient(circle 2.4px at 68px 3.5px, #3fe07a 85%, transparent),
+    radial-gradient(circle 2.4px at 96px 3.5px, #6ab8ff 85%, transparent);
+  background-size: 112px 7px;
+  filter: drop-shadow(0 0 3px rgba(255, 220, 160, 0.7));
+}
+body[data-theme="christmas"] .titlebar::after { background-position: 56px 0; animation: lights 1.4s steps(1) infinite; }
+body[data-theme="christmas"] .titlebar::before { animation: lights 1.4s steps(1) infinite reverse; }
+@keyframes lights { 0% { opacity: 1; } 50% { opacity: 0.25; } }
+body.eco[data-theme="christmas"] .titlebar::before, body.eco[data-theme="christmas"] .titlebar::after,
+body.still[data-theme="christmas"] .titlebar::before, body.still[data-theme="christmas"] .titlebar::after { animation-play-state: paused; }
+body.mini[data-theme="christmas"] .titlebar::before, body.mini[data-theme="christmas"] .titlebar::after { display: none; }
 body[data-theme="album"] {
   --panel: color-mix(in srgb, var(--accent) 12%, rgba(10, 8, 16, 0.35));
   --panel-solid: color-mix(in srgb, var(--accent) 18%, rgba(12, 10, 18, 0.9));
@@ -762,6 +791,7 @@ body.no-beatglow .cover-glow { display: none; }
 #customRow.on { display: flex; }
 .sw-synthwave { background: linear-gradient(180deg, #2a0a4a, #7a1a6a 60%, #ff6a3d); }
 .sw-forest { background: linear-gradient(135deg, #0b2a1a, #1f5a3a 60%, #0a1a10); }
+.sw-christmas { background: radial-gradient(circle 3px at 30% 35%, #ff4a4a 90%, transparent), radial-gradient(circle 3px at 70% 60%, #ffd36a 90%, transparent), linear-gradient(135deg, #0c2a18, #1d5a34 55%, #8a1420); }
 .sw-bloodmoon { background: radial-gradient(40% 40% at 70% 30%, #e02030, #3a0508 70%, #120203); }
 .sw-album { background: conic-gradient(from 90deg, var(--accent), #222 40%, var(--accent)); }
 .pill.danger { color: #ff7b7b; }
@@ -873,3 +903,85 @@ body.mini-bar .cover.empty { border-radius: 7px; }
 .pill.primary { background: var(--text); color: var(--page, #111); }
 #termsModal.view-only .terms-actions { display: none; }
 #termsModal:not(.view-only) #btnTermsClose { display: none; }
+
+/* ================= Fireplace scene ================= */
+#btnFireplace { display: none; }
+body[data-theme="christmas"] #btnFireplace { display: grid; }
+body[data-theme="christmas"] #btnFireplace svg { stroke: #ffb35a; }
+body.fireplace-open .bg, body.fireplace-open .bg-shade, body.fireplace-open #wave,
+body.fireplace-open .titlebar, body.fireplace-open .layout { visibility: hidden; }
+.fireplace { position: fixed; inset: 0; z-index: 200; overflow: hidden; opacity: 0; transition: opacity 0.5s ease; background: #0d0705; cursor: default; }
+.fireplace.on { opacity: 1; }
+/* dark green wallpaper with soft stripes, lit warmly from the fire below */
+.fp-wall { position: absolute; inset: 0;
+  background:
+    repeating-linear-gradient(90deg, rgba(255,255,255,0.018) 0 28px, transparent 28px 56px),
+    radial-gradient(120% 80% at 50% 100%, #2a160c, #0f1b13 55%, #070c09); }
+.fp-glow { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen;
+  background: radial-gradient(70% 60% at 50% 92%, rgba(255, 140, 50, 0.42), rgba(255, 90, 30, 0.12) 45%, transparent 70%); }
+/* garland across the top with little lights */
+.fp-garland { position: absolute; left: 0; right: 0; top: 0; height: 36px; pointer-events: none;
+  background:
+    radial-gradient(circle 3px at 18px 22px, #ff5050 85%, transparent), radial-gradient(circle 3px at 54px 26px, #ffd36a 85%, transparent),
+    radial-gradient(circle 3px at 90px 22px, #4fe08a 85%, transparent),
+    radial-gradient(ellipse 22px 14px at 36px 12px, #1f5a34 60%, transparent 62%), radial-gradient(ellipse 22px 14px at 72px 14px, #17482a 60%, transparent 62%);
+  background-size: 108px 36px; filter: drop-shadow(0 0 4px rgba(255, 220, 150, 0.6)); }
+
+/* the three frames on the wall, hung at slight angles */
+.fp-frames { position: absolute; left: 0; right: 0; top: 7vh; height: 38vh; display: flex; justify-content: center; align-items: center; gap: 4vw; perspective: 900px; }
+.fp-frame { position: relative; margin: 0; padding: 12px; border-radius: 6px; box-sizing: border-box;
+  background: linear-gradient(145deg, #c79a46, #7a5520 40%, #e0b860 55%, #6d4a1c);
+  box-shadow: 0 18px 40px rgba(0,0,0,0.6), inset 0 0 0 3px rgba(255,230,170,0.25), 0 0 28px rgba(255,140,60,0.12); }
+.fp-frame::before { content: ""; position: absolute; inset: 10px; border-radius: 3px; box-shadow: inset 0 0 0 2px rgba(60,35,10,0.7); pointer-events: none; z-index: 2; }
+.fp-f1 { width: 24vw; height: 17vw; max-height: 30vh; transform: rotateZ(-5deg) rotateY(8deg); }
+.fp-f2 { width: 21vw; height: 26vw; max-height: 36vh; transform: rotateZ(2deg) translateY(-1vh); }
+.fp-f3 { width: 24vw; height: 17vw; max-height: 30vh; transform: rotateZ(4deg) rotateY(-8deg); }
+.fp-frame > canvas, .fp-art, .fp-lyrics { display: block; width: 100%; height: 100%; border-radius: 3px; background: #120a08; }
+.fp-f1 canvas { background: radial-gradient(120% 100% at 50% 100%, #2b120a, #0c0806); }
+/* a red bow on top of each frame */
+.fp-bow { position: absolute; top: -14px; left: 50%; width: 34px; height: 20px; transform: translateX(-50%); z-index: 3;
+  background: radial-gradient(ellipse 9px 8px at 9px 10px, #d62a35 80%, transparent 84%), radial-gradient(ellipse 9px 8px at 25px 10px, #d62a35 80%, transparent 84%), radial-gradient(circle 4px at 17px 10px, #a8121c 90%, transparent);
+  filter: drop-shadow(0 2px 2px rgba(0,0,0,0.5)); }
+.fp-f2 { display: flex; flex-direction: column; }
+.fp-f2 .fp-art { flex: 1; height: auto; background-size: cover; background-position: center; background-color: #1a100c; border-radius: 3px 3px 0 0; }
+.fp-song { background: #120a08; border-radius: 0 0 3px 3px; padding: 8px 10px 10px; color: #fff6e6; display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: center; }
+.fp-song b { font-size: clamp(13px, 1.3vw, 20px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 10px rgba(255,190,110,0.5); }
+.fp-song span { font-size: clamp(11px, 1vw, 15px); color: rgba(255,236,210,0.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fp-prog { height: 3px; border-radius: 3px; background: rgba(255,255,255,0.15); margin-top: 6px; overflow: hidden; }
+.fp-prog i { display: block; height: 100%; background: #ffcf74; transform-origin: left; transform: scaleX(0); }
+.fp-lyrics { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 6% 8%; gap: 0.6em;
+  background: linear-gradient(160deg, #1d0f0a, #0d0806); color: #fff3dc; }
+.fp-lyrics p { margin: 0; }
+#fpLyCur { font-size: clamp(14px, 1.6vw, 26px); font-weight: 700; line-height: 1.25; text-shadow: 0 0 14px rgba(255,170,80,0.55); }
+#fpLyNext { font-size: clamp(11px, 1.05vw, 16px); color: rgba(255,236,210,0.5); }
+
+/* hearth: mantel with stockings, brick surround, the fire inside */
+.fp-hearth { position: absolute; left: 50%; bottom: 0; width: min(78vw, 1100px); height: 52vh; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; }
+.fp-mantel { position: relative; width: 100%; height: 5.2vh; min-height: 26px; border-radius: 4px; z-index: 2;
+  background: linear-gradient(180deg, #6b4423, #3d2412 70%, #2a180c); box-shadow: 0 10px 24px rgba(0,0,0,0.6), inset 0 2px 0 rgba(255,200,140,0.25); }
+.fp-stockings { position: absolute; top: 100%; left: 0; right: 0; display: flex; justify-content: space-around; padding: 0 18%; }
+.fp-stockings i { width: 26px; height: 40px; border-radius: 4px 4px 14px 4px; position: relative;
+  background: linear-gradient(180deg, #f4efe6 0 28%, #c81f2c 28%); box-shadow: 0 4px 8px rgba(0,0,0,0.5); }
+.fp-stockings i:nth-child(2) { background: linear-gradient(180deg, #f4efe6 0 28%, #1f6a3a 28%); }
+.fp-surround { flex: 1; width: 90%; padding: 3.5vh 7% 0; box-sizing: border-box;
+  background:
+    linear-gradient(90deg, rgba(0,0,0,0.25) 1px, transparent 1px) 0 0 / 48px 22px,
+    linear-gradient(0deg, rgba(0,0,0,0.3) 2px, transparent 2px) 0 0 / 48px 22px,
+    linear-gradient(180deg, #6a2a1c, #4a1c12); }
+.fp-box { width: 100%; height: 100%; border-radius: 48% 48% 0 0 / 30% 30% 0 0; overflow: hidden;
+  background: radial-gradient(90% 80% at 50% 100%, #2a0f06, #070302 70%); box-shadow: inset 0 0 40px rgba(0,0,0,0.9); }
+.fp-box canvas { width: 100%; height: 100%; display: block; }
+.fp-floor { width: 100%; height: 4vh; background: linear-gradient(180deg, #3a2316, #1a0f08); }
+
+/* controls: appear when the mouse moves, then fade away */
+.fp-ui { position: absolute; left: 50%; bottom: 3vh; transform: translateX(-50%) translateY(8px); display: flex; align-items: center; gap: 10px;
+  padding: 8px 14px; border-radius: 999px; background: rgba(20, 12, 8, 0.72); border: 1px solid rgba(255, 210, 150, 0.18);
+  opacity: 0; transition: opacity 0.4s, transform 0.4s; pointer-events: none; color: #fff0dc; }
+.fireplace.show-ui .fp-ui { opacity: 1; transform: translateX(-50%); pointer-events: auto; }
+.fireplace:not(.show-ui) { cursor: none; }
+.fp-btn { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,0.06); }
+.fp-btn:hover { background: rgba(255,255,255,0.14); }
+.fp-btn svg { width: 17px; height: 17px; stroke: #ffe3c0; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#fpPlay svg path[d$="Z"], #fpPrev svg path:last-child, #fpNext svg path:last-child { fill: #ffe3c0; }
+.fp-vol { display: flex; align-items: center; gap: 6px; font-size: 12px; color: rgba(255,236,210,0.8); }
+.fp-vol input { width: 90px; accent-color: #ffb35a; }

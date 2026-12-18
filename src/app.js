@@ -37,6 +37,11 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.8.3": [
+    "Christmas theme: pine green with red and gold, a string of twinkling lights under the title bar, and a festive visualizer",
+    "New Snow background: falls faster with the music and sparkles on the hi-hats (any theme can use it)",
+    "Fireplace (the flame button in the title bar, Christmas theme): a full-screen crackling fire, your music turned down underneath it, and three frames on the wall with the visualizer, the song and the lyrics",
+  ],
   "0.8.2": [
     "Adding to the queue in a friend's Jam (or on Free): Spotify still has to do the adding, but Sonquell now tells you where to click, notices the moment the song is in the queue, hides Spotify again and brings you back",
     "Your Client ID is hidden except its last 5 characters until you press Show (Settings > Account), and in the connection check and More people too",
@@ -2489,11 +2494,12 @@ function applyAppearance() {
   const paused = (settings.pauseBg && background) || (settings.gamePause && gameRunning && !vizFull) || minimized;
   Viz.setPaused(paused);
   document.body.classList.toggle("still", !!paused);
-  Viz.configure({ background: settings.bgWave && !vizFull, visualizer: settings.visualizer });
+  const fireOpen = typeof Fireplace !== "undefined" && Fireplace.isOpen();
+  Viz.configure({ background: settings.bgWave && !vizFull && !fireOpen, visualizer: settings.visualizer && !fireOpen });
   tellRust("set_audio_source", { spotifyOnly: settings.audioSource === "spotify" });
   tellRust("set_overlay", { on: !!settings.overlay });
   // audio capture only runs while something on screen uses it, and only as often as it's drawn
-  const listening = (settings.visualizer || settings.bgWave || settings.beatGlow) && !isHidden() && !paused;
+  const listening = (settings.visualizer || settings.bgWave || settings.beatGlow || fireOpen) && !isHidden() && !paused;
   tellRust("set_visualizer", { on: listening, fps: eco ? 20 : settings.visualizer ? settings.fpsViz : settings.fpsBg });
 }
 // Sends a setting to the Rust side only when it differs from what was last sent.
@@ -2633,7 +2639,11 @@ function bindSettings() {
   for (const [id, key] of Object.entries(settingsToggles())) {
     $(id).addEventListener("change", () => updateSetting(key, $(id).checked));
   }
-  for (const b of document.querySelectorAll(".theme-opt")) b.addEventListener("click", () => updateSetting("theme", b.dataset.theme));
+  for (const b of document.querySelectorAll(".theme-opt")) b.addEventListener("click", () => {
+    updateSetting("theme", b.dataset.theme);
+    // Christmas comes with snow, unless you've already picked a different background yourself
+    if (b.dataset.theme === "christmas" && settings.bgStyle === "waves") { updateSetting("bgStyle", "snow"); toast("Let it snow. Change the background under Background style"); }
+  });
   for (const b of document.querySelectorAll("#vizStyles button")) b.addEventListener("click", () => updateSetting("vizStyle", b.dataset.style));
   for (const b of document.querySelectorAll("#vizColors button")) b.addEventListener("click", () => updateSetting("vizColors", b.dataset.pal));
   for (const b of $("accentMode").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("accentMode", b.dataset.v));
@@ -2771,7 +2781,7 @@ function bindUI() {
   addEventListener("blur", () => setFocused(false));
 }
 
-listen("spectrum", (e) => Viz.feed(e.payload));
+listen("spectrum", (e) => { Viz.feed(e.payload); if (typeof Fireplace !== "undefined") Fireplace.feed(e.payload); });
 addEventListener("vizgl-lost", () => applyAppearance()); // GPU reset: swap to the 2D look
 // startup: apply the Spotify-window setting
 invoke("set_hide_spotify", { on: settings.hideSpotify }).catch(() => {});
