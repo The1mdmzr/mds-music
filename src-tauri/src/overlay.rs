@@ -29,7 +29,15 @@ pub fn set_track(json: String) {
     *t = (json, now_ms());
 }
 
+/// Milliseconds between overlay updates: the "Overlay frame rate" setting (60 fps by default).
+static FRAME_MS: AtomicU64 = AtomicU64::new(16);
+pub fn frame_ms() -> u64 {
+    FRAME_MS.load(Ordering::Relaxed)
+}
+
 pub fn set_style(json: String) {
+    let fps30 = json.replace(' ', "").contains("\"fps\":30");
+    FRAME_MS.store(if fps30 { 33 } else { 16 }, Ordering::Relaxed);
     *STYLE.lock().unwrap_or_else(|p| p.into_inner()) = json;
 }
 
@@ -149,7 +157,7 @@ fn handle(mut s: TcpStream) {
             }
         }
         let _done = Done;
-        // one open connection, ~30 updates a second
+        // one open connection, 30 or 60 updates a second
         let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n";
         if s.write_all(head.as_bytes()).is_err() {
             return;
@@ -160,7 +168,7 @@ fn handle(mut s: TcpStream) {
             if s.write_all(msg.as_bytes()).is_err() || s.flush().is_err() {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(33));
+            std::thread::sleep(Duration::from_millis(frame_ms()));
         }
         return;
     }

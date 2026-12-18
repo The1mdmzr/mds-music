@@ -426,7 +426,7 @@ fn analyze_loop(app: AppHandle, ring: Arc<Mutex<Ring>>) {
         // the stream overlay wants ~30 a second even while the app itself is slowed down
         let mut every = FRAME_MS.load(Ordering::Relaxed).clamp(16, 100);
         if crate::overlay::recently_polled() {
-            every = every.min(33);
+            every = every.min(crate::overlay::frame_ms()); // the stream overlay's own frame rate
         }
         let spent = frame_start.elapsed();
         if spent < Duration::from_millis(every) {

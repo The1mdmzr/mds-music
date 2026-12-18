@@ -37,6 +37,11 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.8.1": [
+    "Stream tab rebuilt: live preview inside Settings, Mirror visualizer, card see-through, corners, scrolling long titles, and show / dim / hide when paused",
+    "Stream performance settings of its own: overlay frame rate (30 or 60), visualizer detail and movement",
+    "Stream overlay: the visualizer no longer freezes for seconds at a time while you're alt-tabbed or in a game (some streaming apps pause the page's animation when they're in the background)",
+  ],
   "0.8.0": [
     "Stream overlay hardened: survives broken, huge and flooding requests (tested with hundreds of bad ones), and a viewer that stops reading can't tie it up",
     "Turning off Hide Spotify window can no longer accidentally show another app's window",
@@ -250,6 +255,7 @@ const settings = Object.assign(
   { clientId: SHARED_CLIENT_ID, openSpotify: true, visualizer: true, bgWave: true, glow: true, frosted: true, fpsViz: 60, fpsBg: 30, theme: "glass", vizStyle: "valley", builtIn: false, clipboard: true, hideSpotify: true, autoUpdate: true, freeMode: false, linkedSpeaker: null,
     beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", audioSource: "spotify", vizColors: "album", vizCustom: "#be78ff", gain: 100, pauseBg: false, ecoBg: true, gamePause: true, hqBg: false, hqGlow: false, hqLyrics: false, hqDrift: false,
     overlay: false, ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100,
+    ovSee: 0, ovCorners: "normal", ovMarquee: true, ovPaused: "show", ovFps: 60, ovBars: 28, ovMotion: "normal", 
     songPopup: true, splash: true, bgStyle: "waves", fullLyrics: true, miniStyle: "full" },
   store.get("settings", {})
 );
@@ -269,7 +275,7 @@ const SECTION_DEFAULTS = {
   appearance: { theme: "glass", bgStyle: "waves", splash: true, songPopup: true, miniStyle: "full", beatGlow: true, blur: 18, accentMode: "album", accentColor: "#be78ff", bgWave: true, glow: true, frosted: true },
   visualizer: { visualizer: true, fullLyrics: true, audioSource: "spotify", vizStyle: "valley", vizColors: "album", vizCustom: "#be78ff", gain: 100 },
   optimization: { fpsViz: 60, fpsBg: 30, ecoBg: true, pauseBg: false, gamePause: true, hqBg: false, hqGlow: false, hqLyrics: false, hqDrift: false },
-  stream: { ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100 },
+  stream: { ovLayout: "card", ovViz: "bars", ovArt: true, ovSpin: false, ovArtist: true, ovBar: true, ovBg: true, ovColorMode: "album", ovColor: "#be78ff", ovScale: 100, ovSee: 0, ovCorners: "normal", ovMarquee: true, ovPaused: "show", ovFps: 60, ovBars: 28, ovMotion: "normal" },
   playback: { freeMode: false, hideSpotify: true, openSpotify: true, clipboard: true, builtIn: false },
   speakers: { linkedSpeaker: null },
 };
@@ -1056,10 +1062,17 @@ function pushOverlay() {
   invoke("overlay_track", { json: JSON.stringify(data) }).catch(() => {});
 }
 const OV_SIZES = { card: [560, 160], pill: [420, 84], tall: [320, 430] };
+function ovPreview(on) {
+  $("ovPreviewBox").hidden = !on;
+  $("btnOvPreview").textContent = on ? "Hide" : "Show";
+  $("ovPreview").src = on ? "http://127.0.0.1:8899/overlay" : "about:blank";
+}
 function pushOverlayStyle() {
   const style = {
     layout: settings.ovLayout, viz: settings.ovViz, art: settings.ovArt, spin: settings.ovSpin, artist: settings.ovArtist,
     bar: settings.ovBar, bg: settings.ovBg, scale: settings.ovScale,
+    see: settings.ovSee, corners: settings.ovCorners, marquee: settings.ovMarquee, paused: settings.ovPaused,
+    fps: settings.ovFps, bars: settings.ovBars, motion: settings.ovMotion,
     color: settings.ovColorMode === "custom" ? hexToRgb(settings.ovColor) : null,
   };
   invoke("overlay_style", { json: JSON.stringify(style) }).catch(() => {});
@@ -2445,15 +2458,17 @@ function syncSettingsUI() {
   $("clientId").value = settings.clientId;
   seg("miniStyle", settings.miniStyle);
   seg("ovLayout", settings.ovLayout); seg("ovViz", settings.ovViz); seg("ovColorMode", settings.ovColorMode);
+  seg("ovCorners", settings.ovCorners); seg("ovPaused", settings.ovPaused); seg("ovFps", settings.ovFps); seg("ovBars", settings.ovBars); seg("ovMotion", settings.ovMotion);
+  $("ovSee").value = settings.ovSee; $("ovSeeVal").textContent = `${settings.ovSee}%`; fillRange($("ovSee"));
   $("ovColor").value = settings.ovColor; $("ovColor").classList.toggle("off", settings.ovColorMode !== "custom");
 
   $("overlayBox").hidden = !settings.overlay;
 }
-const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optEcoBg: "ecoBg", optHqBg: "hqBg", optHqGlow: "hqGlow", optHqLyrics: "hqLyrics", optHqDrift: "hqDrift", optGamePause: "gamePause", optOverlay: "overlay", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optSplash: "splash", optFullLyrics: "fullLyrics" });
+const settingsToggles = () => ({ optFree: "freeMode", optAutoUpdate: "autoUpdate", optHideSpotify: "hideSpotify", optBuiltIn: "builtIn", optClipboard: "clipboard", optOpenSpotify: "openSpotify", optVisualizer: "visualizer", optBgWave: "bgWave", optGlow: "glow", optFrosted: "frosted", optBeatGlow: "beatGlow", optPauseBg: "pauseBg", optEcoBg: "ecoBg", optHqBg: "hqBg", optHqGlow: "hqGlow", optHqLyrics: "hqLyrics", optHqDrift: "hqDrift", optGamePause: "gamePause", optOverlay: "overlay", ovMarquee: "ovMarquee", ovArt: "ovArt", ovSpin: "ovSpin", ovArtist: "ovArtist", ovBar: "ovBar", ovBg: "ovBg", optSongPopup: "songPopup", optSplash: "splash", optFullLyrics: "fullLyrics" });
 
 // Applies side effects for settings that talk to the Rust side.
 function applySystemSettings(changed) {
-  if (changed.includes("overlay")) setTimeout(pushOverlay, 300);
+  if (changed.includes("overlay")) { setTimeout(pushOverlay, 300); if (!settings.overlay && !$("ovPreviewBox").hidden) ovPreview(false); }
   if (changed.includes("miniStyle")) resizeMini();
   if (changed.some((k) => k.startsWith("ov"))) pushOverlayStyle();
   if (changed.includes("hideSpotify")) invoke("set_hide_spotify", { on: settings.hideSpotify }).catch(() => {});
@@ -2512,6 +2527,9 @@ function importSettings() {
     const okVal = (k, v) => {
       if (typeof v !== typeof settings[k]) return false;
       if (k === "fpsViz" || k === "fpsBg") return v === 30 || v === 60;
+      if (k === "ovFps") return v === 30 || v === 60;
+      if (k === "ovBars") return [16, 28, 44].includes(v);
+      if (k === "ovSee") return v >= 0 && v <= 80;
       if (k === "gain") return v >= 50 && v <= 200;
       if (k === "blur") return v >= 0 && v <= 40;
       if (k === "accentColor" || k === "vizCustom") return /^#[0-9a-f]{6}$/i.test(v);
@@ -2533,7 +2551,7 @@ function resetSettings(sections) {
 
 function bindSettings() {
   const open = () => $("settings").classList.add("open");
-  const close = () => $("settings").classList.remove("open");
+  const close = () => { $("settings").classList.remove("open"); if (!$("ovPreviewBox").hidden) ovPreview(false); };
   $("btnSettings").addEventListener("click", open);
   $("btnCloseSettings").addEventListener("click", close);
   $("settings").addEventListener("click", (e) => { if (e.target.id === "settings") close(); });
@@ -2550,7 +2568,15 @@ function bindSettings() {
   for (const b of document.querySelectorAll("#vizColors button")) b.addEventListener("click", () => updateSetting("vizColors", b.dataset.pal));
   for (const b of $("accentMode").querySelectorAll("button")) b.addEventListener("click", () => updateSetting("accentMode", b.dataset.v));
   for (const b of $("audioSource").querySelectorAll("button")) b.addEventListener("click", () => { updateSetting("audioSource", b.dataset.v); setTimeout(showAudioStatus, 2500); });
-  for (const [id, key] of [["ovLayout", "ovLayout"], ["ovViz", "ovViz"], ["ovColorMode", "ovColorMode"]]) for (const b of $(id).querySelectorAll("button")) b.addEventListener("click", () => updateSetting(key, b.dataset.v));
+  for (const [id, key] of [["ovLayout", "ovLayout"], ["ovViz", "ovViz"], ["ovColorMode", "ovColorMode"], ["ovCorners", "ovCorners"], ["ovPaused", "ovPaused"], ["ovMotion", "ovMotion"]]) for (const b of $(id).querySelectorAll("button")) b.addEventListener("click", () => updateSetting(key, b.dataset.v));
+  for (const id of ["ovFps", "ovBars"]) for (const b of $(id).querySelectorAll("button")) b.addEventListener("click", () => updateSetting(id, Number(b.dataset.v)));
+  $("ovSee").addEventListener("input", () => updateSetting("ovSee", +$("ovSee").value));
+  // live preview: only loaded while you're looking at it, so it isn't another viewer the rest of the time
+  $("btnOvPreview").addEventListener("click", () => {
+    if (!settings.overlay) return toast("Turn on the Now playing overlay first");
+    ovPreview($("ovPreviewBox").hidden);
+  });
+  document.querySelectorAll("#setNav button").forEach((b) => b.addEventListener("click", () => { if (b.dataset.sec !== "stream" && !$("ovPreviewBox").hidden) ovPreview(false); }));
   $("ovColor").addEventListener("input", () => updateSetting("ovColor", $("ovColor").value));
   pushOverlayStyle();
   for (const b of document.querySelectorAll("#bgStyles button")) b.addEventListener("click", () => updateSetting("bgStyle", b.dataset.v));

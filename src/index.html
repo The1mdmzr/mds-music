@@ -321,13 +321,18 @@
               </div>
               <button class="link-btn" id="btnPreviewOverlay">Preview in browser</button>
             </div>
+            <div class="set-item" data-k="overlay live preview">
+              <div class="row-between"><div><b>Live preview</b><span class="sub"> What your stream shows, updating as you change things</span></div><button class="pill" id="btnOvPreview">Show</button></div>
+              <div class="ov-preview" id="ovPreviewBox" hidden><iframe id="ovPreview" title="Overlay preview"></iframe></div>
+            </div>
+            <div class="set-label">Layout and look</div>
             <div class="set-item set-row" data-k="overlay layout">
               <div><b>Layout</b><span>Tall works best for TikTok's portrait screen</span></div>
               <div class="seg small" id="ovLayout"><button data-v="card">Card</button><button data-v="pill">Pill</button><button data-v="tall">Tall</button></div>
             </div>
             <div class="set-item set-row" data-k="overlay visualizer">
               <div><b>Visualizer</b></div>
-              <div class="seg small" id="ovViz"><button data-v="bars">Bars</button><button data-v="wave">Wave</button><button data-v="none">None</button></div>
+              <div class="seg small" id="ovViz"><button data-v="bars">Bars</button><button data-v="mirror">Mirror</button><button data-v="wave">Wave</button><button data-v="none">None</button></div>
             </div>
             <div class="set-item set-row" data-k="overlay color">
               <div><b>Color</b><span>Match each song's cover, or pick your own</span></div>
@@ -339,6 +344,32 @@
             <label class="set-item toggle" data-k="overlay artist"><div><b>Show artist</b></div><input type="checkbox" id="ovArtist" /></label>
             <label class="set-item toggle" data-k="overlay length bar time"><div><b>Show length bar</b></div><input type="checkbox" id="ovBar" /></label>
             <label class="set-item toggle" data-k="overlay background card"><div><b>Background card</b><span>Turn off for just the text and cover on your stream</span></div><input type="checkbox" id="ovBg" /></label>
+            <div class="set-item set-row" data-k="overlay background see through transparent opacity">
+              <div><b>Card see-through</b><span>How much of your stream shows through the card</span></div>
+              <input type="range" id="ovSee" min="0" max="80" step="5" /><span class="val" id="ovSeeVal"></span>
+            </div>
+            <div class="set-item set-row" data-k="overlay corners round square">
+              <div><b>Corners</b></div>
+              <div class="seg small" id="ovCorners"><button data-v="square">Square</button><button data-v="normal">Rounded</button><button data-v="round">Round</button></div>
+            </div>
+            <label class="set-item toggle" data-k="overlay scroll long titles marquee"><div><b>Scroll long titles</b><span>Titles too long for the card slide across instead of being cut off</span></div><input type="checkbox" id="ovMarquee" /></label>
+            <div class="set-item set-row" data-k="overlay paused hide dim">
+              <div><b>When paused</b><span>Hide waits 5 seconds, so a quick pause doesn't flicker</span></div>
+              <div class="seg small" id="ovPaused"><button data-v="show">Show</button><button data-v="dim">Dim</button><button data-v="hide">Hide</button></div>
+            </div>
+            <div class="set-label">Performance</div>
+            <div class="set-item set-row" data-k="overlay frame rate fps smooth stream performance">
+              <div><b>Overlay frame rate</b><span>60 is smoother; 30 is lighter for your PC and your stream</span></div>
+              <div class="seg small" id="ovFps"><button data-v="60">60 fps</button><button data-v="30">30 fps</button></div>
+            </div>
+            <div class="set-item set-row" data-k="overlay bars detail count">
+              <div><b>Visualizer detail</b><span>How many bars</span></div>
+              <div class="seg small" id="ovBars"><button data-v="16">Few</button><button data-v="28">Normal</button><button data-v="44">Many</button></div>
+            </div>
+            <div class="set-item set-row" data-k="overlay movement smooth snappy">
+              <div><b>Movement</b><span>Snappy hits every beat; smooth glides</span></div>
+              <div class="seg small" id="ovMotion"><button data-v="snappy">Snappy</button><button data-v="normal">Normal</button><button data-v="smooth">Smooth</button></div>
+            </div>
           </div>
         </section>
 

@@ -11,7 +11,8 @@
     position: relative; box-sizing: border-box; overflow: hidden; color: #fff;
     display: flex; align-items: center; gap: 18px;
     width: 540px; height: 140px; padding: 14px 18px 14px 14px; border-radius: 20px;
-    background: linear-gradient(120deg, rgba(var(--accent), 0.28), rgba(14, 10, 22, 0.86) 55%);
+    --solid: 1; /* 1 = normal card, lower = more of the stream shows through */
+    background: linear-gradient(120deg, rgba(var(--accent), calc(0.28 * var(--solid))), rgba(14, 10, 22, calc(0.86 * var(--solid))) 55%);
     border: 1px solid rgba(255, 255, 255, 0.1);
     opacity: 0; transform: translateY(10px); transition: opacity 0.6s ease, transform 0.6s cubic-bezier(.22,1,.36,1);
   }
@@ -56,6 +57,27 @@
   body.tall canvas { height: 40%; }
 
   body.no-art .art, body.no-artist .a, body.no-bar .len { display: none; }
+
+  /* corners */
+  body.c-square .card { border-radius: 6px; }
+  body.c-square .art img { border-radius: 4px; }
+  body.c-round .card { border-radius: 40px; }
+  body.c-round.pill .card { border-radius: 40px; }
+  body.c-round .art img { border-radius: 22px; }
+  body.c-round.pill .art img, body.spin .art img { border-radius: 50%; }
+
+  /* long titles slide across instead of being cut off */
+  .t span { display: inline-block; }
+  .t.scroll { text-overflow: clip; -webkit-mask-image: linear-gradient(90deg, transparent, #000 3%, #000 88%, transparent); mask-image: linear-gradient(90deg, transparent, #000 3%, #000 88%, transparent); }
+  .t.scroll span { animation: marq var(--dur, 10s) linear infinite; }
+  @keyframes marq { 0%, 18% { transform: none; } 82%, 100% { transform: translateX(var(--dist, 0px)); } }
+
+  /* when paused */
+  body.p-dim:not(.playing) .card.on { opacity: 0.45; }
+
+  /* new song: a quick slide-in */
+  @keyframes swapIn { from { opacity: 0.2; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .swap .info, .swap .art { animation: swapIn 0.5s cubic-bezier(.22,1,.36,1); }
   body.no-art.pill .card { padding-left: 18px; }
 </style>
 </head>
@@ -80,7 +102,9 @@ const params = new URLSearchParams(location.search);
 const STATE_URL = "/state";
 const fmt = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 let track = null, base = 0, baseAt = 0, uri = "", target = [], shown = [], fails = 0, lastStyle = "";
-let style = { layout: "card", viz: "bars", art: true, artist: true, bar: true, bg: params.get("bg") !== "0", spin: false, color: null, scale: 100 };
+let style = { layout: "card", viz: "bars", art: true, artist: true, bar: true, bg: params.get("bg") !== "0", spin: false, color: null, scale: 100,
+  see: 0, corners: "normal", marquee: true, paused: "show", bars: 28, motion: "normal" };
+let pausedSince = 0;
 
 function applyStyle(s) {
   const key = JSON.stringify(s);
@@ -96,9 +120,26 @@ function applyStyle(s) {
   b.toggle("no-art", !style.art);
   b.toggle("no-artist", !style.artist);
   b.toggle("no-bar", !style.bar);
+  b.toggle("c-square", style.corners === "square");
+  b.toggle("c-round", style.corners === "round");
+  b.toggle("p-dim", style.paused === "dim");
+  $("card").style.setProperty("--solid", String(1 - (Number(style.see) || 0) / 100));
   $("viz").style.display = style.viz === "none" ? "none" : "";
   setAccent();
   fit();
+  setTimeout(checkScroll, 50);
+}
+// title too wide for the card: slide it across (only when "Scroll long titles" is on)
+function checkScroll() {
+  const t = $("title"), span = t.firstElementChild;
+  if (!span) return;
+  const over = span.offsetWidth - t.clientWidth;
+  const on = style.marquee !== false && over > 4;
+  t.classList.toggle("scroll", on);
+  if (on) {
+    t.style.setProperty("--dist", `${-(over + 24)}px`);
+    t.style.setProperty("--dur", `${Math.max(8, (over + 24) / 25)}s`);
+  }
 }
 function setAccent() {
   const c = style.color || track?.accent;
@@ -127,15 +168,23 @@ function onState(j) {
     if (t.uri !== uri) {
       uri = t.uri;
       $("art").src = t.art || "";
-      $("title").textContent = t.title || "";
+      const span = document.createElement("span");
+      span.textContent = t.title || "";
+      $("title").replaceChildren(span);
       $("artist").textContent = t.artist || "";
+      setTimeout(checkScroll, 50);
+      const card = $("card");
+      card.classList.remove("swap"); void card.offsetWidth; card.classList.add("swap");
     }
     track = t;
     setAccent();
     document.body.classList.toggle("playing", !!t.playing);
     base = (t.progress || 0) + (t.playing ? j.age : 0);
     baseAt = performance.now();
-    $("card").classList.add("on");
+    // "Hide when paused" waits 5 s so a quick pause doesn't make it flicker
+    if (t.playing) pausedSince = 0; else if (!pausedSince) pausedSince = performance.now();
+    const hide = style.paused === "hide" && pausedSince && performance.now() - pausedSince > 5000;
+    $("card").classList.toggle("on", !hide);
   } else {
     $("card").classList.remove("on");
   }
@@ -146,7 +195,11 @@ function connect() {
   if (!window.EventSource) return pull();
   const es = new EventSource("/events");
   let got = false;
-  es.onmessage = (e) => { got = true; fails = 0; try { onState(JSON.parse(e.data)); } catch {} };
+  es.onmessage = (e) => {
+    got = true; fails = 0;
+    try { onState(JSON.parse(e.data)); } catch {}
+    if (performance.now() - lastFrame > 120) draw(); // animation frames stalled: draw from here
+  };
   es.onerror = () => {
     es.close();
     if (!got) return pull();
@@ -159,6 +212,7 @@ async function pull() {
     const r = await fetch(STATE_URL, { cache: "no-store" });
     onState(await r.json());
     fails = 0;
+    if (performance.now() - lastFrame > 120) draw();
   } catch {
     if (++fails > 20) $("card").classList.remove("on");
   }
@@ -166,8 +220,22 @@ async function pull() {
 }
 
 const cv = $("viz"), g = cv.getContext("2d");
-let acc = "", accAt = -1e9;
+let acc = "", accAt = -1e9, lastFrame = 0, lastDraw = 0;
+// Some streaming apps (TikTok LIVE Studio especially) stop a page's animation frames while their
+// window isn't in front, which froze the bars for seconds at a time. Updates from Sonquell keep
+// arriving ~30 times a second, so when animation frames stall, each update draws instead.
 function frame() {
+  lastFrame = performance.now();
+  draw();
+  requestAnimationFrame(frame);
+}
+function draw() {
+  const nowT = performance.now();
+  // smoothing by elapsed time, so 30 or 60 updates a second look the same
+  const dt = Math.min(200, nowT - (lastDraw || nowT - 16.7)) / 16.7;
+  lastDraw = nowT;
+  const [ku, kd] = style.motion === "snappy" ? [0.6, 0.18] : style.motion === "smooth" ? [0.2, 0.045] : [0.35, 0.08];
+  const up = 1 - Math.pow(1 - ku, dt), down = 1 - Math.pow(1 - kd, dt);
   if (track) {
     const pos = Math.min(track.duration || 0, base + (track.playing ? performance.now() - baseAt : 0));
     $("fill").style.width = (track.duration ? (pos / track.duration) * 100 : 0) + "%";
@@ -181,14 +249,14 @@ function frame() {
     const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
     if (cv.width !== w) cv.width = w;
     if (cv.height !== h) cv.height = h;
-    const n = 28;
+    const n = Math.max(8, Math.min(64, Number(style.bars) || 28));
     if (performance.now() - accAt > 500) { accAt = performance.now(); acc = getComputedStyle($("card")).getPropertyValue("--accent").trim(); }
     for (let i = 0; i < n; i++) {
       // bass in the middle, higher notes out to the sides
       const f = Math.abs(((i + 0.5) / n) * 2 - 1);
       const src = target.length ? target[Math.min(target.length - 1, Math.floor(Math.pow(f, 1.15) * (target.length - 8)))] : 0;
       const cur = shown[i] || 0;
-      shown[i] = cur + (src - cur) * (src > cur ? 0.35 : 0.08);
+      shown[i] = cur + (src - cur) * (src > cur ? up : down);
     }
     g.clearRect(0, 0, w, h);
     const grad = g.createLinearGradient(0, h, 0, 0);
@@ -207,6 +275,16 @@ function frame() {
       g.fillStyle = grad; g.fill();
       g.beginPath(); g.moveTo(0, pts[0][1]); curve();
       g.strokeStyle = `rgba(${acc}, 0.9)`; g.lineWidth = 2 * dpr; g.stroke();
+    } else if (style.viz === "mirror") {
+      // bars growing up and down from the middle
+      const bw = w / n, gap = bw * 0.28, mid = h * 0.55;
+      g.fillStyle = `rgba(${acc}, 0.55)`;
+      for (let i = 0; i < n; i++) {
+        const bh = Math.max(2 * dpr, shown[i] * h * 0.42), r = Math.min((bw - gap) / 2, bh);
+        g.beginPath();
+        g.roundRect(i * bw + gap / 2, mid - bh, bw - gap, bh * 2, r);
+        g.fill();
+      }
     } else {
       const bw = w / n, gap = bw * 0.28;
       g.fillStyle = grad;
@@ -218,7 +296,6 @@ function frame() {
       }
     }
   }
-  requestAnimationFrame(frame);
 }
 connect();
 frame();
