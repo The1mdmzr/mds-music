@@ -37,6 +37,12 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.8.2": [
+    "Adding to the queue in a friend's Jam (or on Free): Spotify still has to do the adding, but Sonquell now tells you where to click, notices the moment the song is in the queue, hides Spotify again and brings you back",
+    "Your Client ID is hidden except its last 5 characters until you press Show (Settings > Account), and in the connection check and More people too",
+    "Jam invite links are hidden until you press Show, so nobody watching your stream can join your Jam. Copy still copies the whole link",
+    "The connection check no longer shows your country or device names",
+  ],
   "0.8.1": [
     "Stream tab rebuilt: live preview inside Settings, Mirror visualizer, card see-through, corners, scrolling long titles, and show / dim / hide when paused",
     "Stream performance settings of its own: overlay frame rate (30 or 60), visualizer detail and movement",
@@ -332,7 +338,7 @@ let loginTry = 0;
 async function login() {
   if (!termsAccepted()) return showTerms();
   const mine = ++loginTry;
-  if (!settings.clientId) { toast("Paste your Client ID first"); $("clientId").focus(); return; }
+  if (!settings.clientId) { toast("Paste your Client ID first"); clientIdShown = true; renderClientId(); $("clientId").focus(); return; }
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(64)));
   const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
   const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
@@ -500,7 +506,7 @@ async function runDiagnostics() {
     lines.push(`${ok === true ? "OK " : ok === false ? "ERR" : "   "} ${label}${detail ? ": " + detail : ""}`);
   };
   if (!auth) { add(false, "Not logged in"); return; }
-  add(null, "Client ID", settings.clientId.slice(0, 6) + "…");
+  add(null, "Client ID", maskId(settings.clientId));
   if (lastLimitInfo) {
     const mins = lastLimitInfo.at ? Math.round((Date.now() - lastLimitInfo.at) / 60000) : "?";
     add(null, "Last Spotify refusal", `${mins} min ago · status ${lastLimitInfo.status} · wait ${lastLimitInfo.wait ?? "not given"} · ${String(lastLimitInfo.body || "").replace(/\s+/g, " ").slice(0, 200) || "no message"}`);
@@ -508,9 +514,10 @@ async function runDiagnostics() {
   if (Date.now() < rateLimitedUntil) add(false, "Paused for Spotify's limit", fmtWait(Math.ceil((rateLimitedUntil - Date.now()) / 1000)) + " left");
   add(null, "Permissions granted", auth.scope ? auth.scope.split(" ").length + " (" + (auth.scope.includes("streaming") ? "incl. streaming" : "no streaming") + ")" : "unknown, log in again");
   const tests = [
-    ["Account", "/me", (j) => `${j.display_name || "?"} · ${j.product || "product hidden"} · ${j.country || "?"}`],
-    ["Devices", "/me/player/devices", (j) => (j.devices || []).map((d) => `${d.name} (${d.type})`).join(", ") || "none open (open Spotify)"],
-    ["Playback state", "/me/player", (j) => (j ? (j.item?.name || "nothing playing") + " on " + (j.device?.name || "?") : "nothing playing")],
+    // device types only, no names or country: this list may end up on someone's stream
+    ["Account", "/me", (j) => `works · ${j.product === "premium" ? "Premium" : j.product ? "Free" : "plan hidden"}`],
+    ["Devices", "/me/player/devices", (j) => (j.devices?.length ? `${j.devices.length} open: ` + j.devices.map((d) => d.type).join(", ") : "none open (open Spotify)")],
+    ["Playback state", "/me/player", (j) => (j ? (j.item?.name || "nothing playing") + " on a " + (j.device?.type || "device").toLowerCase() : "nothing playing")],
     ["Search", "/search?q=drake&type=track&limit=1", (j) => (j.tracks?.items?.length ? "works" : "no results")],
     ["Playlists", "/me/playlists?limit=1", (j) => `${j.total ?? 0} playlists`],
     ["Liked songs", "/me/tracks?limit=1", (j) => `${j.total ?? 0} liked`],
@@ -592,7 +599,7 @@ function renderPeopleStatus() {
   $("peopleStatus").replaceChildren();
   const b = document.createElement("b");
   b.textContent = own ? "Your own Spotify app" : "Md's shared app";
-  $("peopleStatus").append("Using: ", b, own ? ` (${settings.clientId.slice(0, 6)}…)` : " (5 people max)");
+  $("peopleStatus").append("Using: ", b, own ? ` (${maskId(settings.clientId)})` : " (5 people max)");
   $("ppReset").hidden = !own;
 }
 
@@ -618,12 +625,39 @@ function offerOwnApp(why) {
   openPeople(why);
 }
 
+// The Client ID is kept hidden except its last 5 characters until you press Show.
+let clientIdShown = false;
+const maskId = (id) => (id ? "•".repeat(Math.max(0, id.length - 5)) + id.slice(-5) : "");
+// links people could use (a Jam invite lets anyone join and add to your queue): short dots + the end
+const maskLink = (link) => (link ? "••••••••••••" + link.slice(-5) : "");
+// A value kept hidden on screen (in case you're streaming) with a Show / Hide button; Copy copies it all.
+function secretRow(value, copyMsg) {
+  const row = el("div", "invite");
+  const span = el("span", null, maskLink(value));
+  const show = el("button", "pill", "Show");
+  let open = false;
+  show.addEventListener("click", () => { open = !open; span.textContent = open ? value : maskLink(value); show.textContent = open ? "Hide" : "Show"; });
+  const copy = el("button", "pill", "Copy");
+  copy.addEventListener("click", () => copyText(value, copyMsg));
+  row.append(span, show, copy);
+  return row;
+}
+function renderClientId() {
+  const inp = $("clientId");
+  const show = clientIdShown || !settings.clientId;
+  inp.value = show ? settings.clientId : maskId(settings.clientId);
+  inp.readOnly = !show;
+  inp.classList.toggle("masked", !show);
+  $("btnShowClientId").textContent = clientIdShown ? "Hide" : "Show";
+  $("btnShowClientId").hidden = !settings.clientId;
+}
+
 async function switchClientId(id) {
   settings.clientId = id;
   saveSettings();
   // a different app has its own limit, so the old wait doesn't apply
   rateLimitedUntil = 0; store.del("rateLimitedUntil");
-  $("clientId").value = id;
+  renderClientId();
   logout();
   renderPeopleStatus();
   toast("Switched app. Log in to finish");
@@ -764,8 +798,17 @@ const JAM_RE = /https:\/\/(?:open\.spotify\.com\/socialsession\/[A-Za-z0-9_-]+|s
 const parseJam = (text) => JAM_RE.exec(text || "")?.[0] || null;
 let rehideTimer;
 
+// a link filled in for you (from the clipboard) stays hidden until Show; one you type or paste is yours to see
+let jamValue = "", jamShown = true;
+function renderJamLink() {
+  $("jamLink").value = jamShown ? jamValue : maskLink(jamValue);
+  $("jamLink").readOnly = !jamShown;
+  $("btnShowJam").hidden = !jamValue;
+  $("btnShowJam").textContent = jamShown ? "Hide" : "Show";
+}
 function openJamModal(link = "") {
-  $("jamLink").value = link;
+  jamValue = link; jamShown = !link;
+  renderJamLink();
   $("jamSteps").hidden = true;
   $("btnJoinJam").textContent = "Join Jam";
   $("jamModal").classList.add("open");
@@ -790,7 +833,7 @@ async function openJamInSpotify(link) {
 }
 
 async function joinJam() {
-  const link = parseJam($("jamLink").value.trim());
+  const link = parseJam((jamShown ? $("jamLink").value : jamValue).trim());
   if (!link) { toast("Paste a Jam link (open.spotify.com/socialsession/… or spotify.link/…)"); return; }
   $("btnJoinJam").textContent = "Opening…";
   if (!(await openJamInSpotify(link))) { $("btnJoinJam").textContent = "Join Jam"; return; }
@@ -1886,16 +1929,47 @@ async function addToQueue(track) {
       setJamGuest(true);
     } catch {}
   }
-  // Spotify only lets its own app add songs to a Jam you joined (and needs it on Free), so hand off to Spotify
+  // Spotify only lets its own app add songs to a Jam you joined (and needs Premium otherwise), so hand off
+  // to Spotify for this one song, then come straight back the moment it's in the queue.
   clearTimeout(freeRehide);
   await invoke("set_hide_spotify", { on: false }).catch(() => {});
   try {
     await invoke("open_spotify_link", { url: track.uri });
     setTimeout(() => invoke("show_spotify").catch(() => {}), 1200);
   } catch (e) { return toast(String(e)); }
-  toast(`Opened "${track.name}" in Spotify: right-click it > Add to queue`);
-  freeRehide = setTimeout(() => { if (settings.hideSpotify) invoke("set_hide_spotify", { on: true }).catch(() => {}); }, 30000);
-  if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(15000);
+  toast(`In Spotify: click ⋯ next to "${track.name}", then Add to queue. Sonquell comes back once it's added`);
+  watchHandoff(track);
+}
+
+// Checks the queue every 3 s. When the song shows up: hide Spotify, bring Sonquell back, say so.
+// If it never shows (or the queue can't be read), Spotify is hidden again after 30 s.
+let handoff = null;
+function watchHandoff(track) {
+  clearTimeout(handoff?.timer);
+  const started = Date.now();
+  // if it was already queued before, wait for one more copy of it
+  const count = (q) => (q?.queue || []).filter((t) => t?.uri === track.uri).length;
+  const before = queueData && !queueData.error ? count(queueData) : 0;
+  const done = (added) => {
+    clearTimeout(handoff?.timer); handoff = null;
+    if (settings.hideSpotify) invoke("set_hide_spotify", { on: true }).catch(() => {});
+    if (added) {
+      invoke("focus_main").catch(() => {});
+      toast(`Added "${track.name}" to the queue`);
+      if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(300);
+    }
+  };
+  const check = async () => {
+    const q = await fetchQueue();
+    if (q && !q.error && count(q) > before) return done(true);
+    if (q?.error || Date.now() - started > 27000) {
+      // can't tell (or gave up watching): put Spotify away a bit later, like before
+      handoff = { timer: setTimeout(() => done(false), Math.max(0, 30000 - (Date.now() - started))) };
+      return;
+    }
+    handoff = { timer: setTimeout(check, 3000) };
+  };
+  handoff = { timer: setTimeout(check, 4000) };
 }
 
 async function fetchQueue() {
@@ -2018,14 +2092,7 @@ function renderParty() {
       const d = el("div"); d.append(el("b", null, n), el("span", null, t)); steps.append(d);
     }
     host.append(steps);
-    if (party.invite) {
-      const inv = el("div", "invite");
-      inv.append(el("span", null, party.invite));
-      const c = el("button", "pill", "Copy");
-      c.addEventListener("click", () => copyText(party.invite, "Invite copied, paste it to your friends"));
-      inv.append(c);
-      host.append(inv);
-    }
+    if (party.invite) host.append(secretRow(party.invite, "Invite copied, paste it to your friends"));
     const row = el("div", "party-row"); row.style.marginTop = "10px";
     const done = el("button", "pill", "Done, hide Spotify");
     done.addEventListener("click", () => { finishJam(); renderParty(); });
@@ -2455,7 +2522,7 @@ function syncSettingsUI() {
   $("optBlur").value = settings.blur; $("optBlurVal").textContent = `${settings.blur}px`;
   $("optGain").value = settings.gain; $("optGainVal").textContent = `${settings.gain}%`;
   fillRange($("optBlur")); fillRange($("optGain"));
-  $("clientId").value = settings.clientId;
+  renderClientId();
   seg("miniStyle", settings.miniStyle);
   seg("ovLayout", settings.ovLayout); seg("ovViz", settings.ovViz); seg("ovColorMode", settings.ovColorMode);
   seg("ovCorners", settings.ovCorners); seg("ovPaused", settings.ovPaused); seg("ovFps", settings.ovFps); seg("ovBars", settings.ovBars); seg("ovMotion", settings.ovMotion);
@@ -2557,7 +2624,10 @@ function bindSettings() {
   $("settings").addEventListener("click", (e) => { if (e.target.id === "settings") close(); });
 
   syncSettingsUI();
-  $("clientId").addEventListener("input", () => { settings.clientId = $("clientId").value.trim(); saveSettings(); });
+  $("clientId").addEventListener("input", () => { if ($("clientId").readOnly) return; settings.clientId = $("clientId").value.trim(); saveSettings(); });
+  $("btnShowClientId").addEventListener("click", () => { clientIdShown = !clientIdShown; renderClientId(); if (clientIdShown) $("clientId").focus(); });
+  // clicking the hidden field to paste a new ID shows it first
+  $("clientId").addEventListener("focus", () => { if (!clientIdShown && !settings.clientId) { clientIdShown = true; renderClientId(); } });
   $("btnLogin").addEventListener("click", () => (auth ? (logout(), switchTab(view.tab)) : login()));
 
   for (const [id, key] of Object.entries(settingsToggles())) {
@@ -2658,6 +2728,8 @@ function bindUI() {
   $("btnCloseJam").addEventListener("click", () => { closeJamModal(); finishJam(); });
   $("jamModal").addEventListener("click", (e) => { if (e.target.id === "jamModal") { closeJamModal(); finishJam(); } });
   $("jamLink").addEventListener("keydown", (e) => { if (e.key === "Enter") joinJam(); });
+  $("jamLink").addEventListener("input", () => { if (jamShown) jamValue = $("jamLink").value; $("btnShowJam").hidden = !jamValue; });
+  $("btnShowJam").addEventListener("click", (e) => { e.preventDefault(); jamShown = !jamShown; renderJamLink(); });
   $("btnLike").addEventListener("click", () => toggleLike());
   $("btnAdd").addEventListener("click", (e) => { e.stopPropagation(); openAddMenu(); });
   // keep the queue fresh while it's on screen

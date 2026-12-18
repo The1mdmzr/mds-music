@@ -25,6 +25,12 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+/// Brings Sonquell back in front (after a song was added to the queue in Spotify).
+#[tauri::command]
+fn focus_main(app: AppHandle) {
+    show_main(&app);
+}
+
 /// True while a game or other app is running full screen in front (not Sonquell itself),
 /// so the visualizer can pause and leave the GPU to the game.
 #[tauri::command]
@@ -624,7 +630,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, secure::secure_save, secure::secure_load, secure::secure_delete, fullscreen_app_running, quit_app, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, spotify_wait, sonos::sonos_rooms, speakers::speakers_scan, speakers::speaker_command])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, secure::secure_save, secure::secure_load, secure::secure_delete, fullscreen_app_running, quit_app, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, spotify_wait, focus_main, sonos::sonos_rooms, speakers::speakers_scan, speakers::speaker_command])
         .build(tauri::generate_context!())
         .expect("error while running Sonquell")
         .run(|_app, event| {

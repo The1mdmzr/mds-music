@@ -173,7 +173,7 @@
           <div class="set-item" data-k="client id redirect">
             <label class="field">
               <span>Spotify Client ID</span>
-              <input id="clientId" type="text" spellcheck="false" autocomplete="off" placeholder="Paste from developer.spotify.com/dashboard" />
+              <div class="party-row"><input id="clientId" type="text" spellcheck="false" autocomplete="off" placeholder="Paste from developer.spotify.com/dashboard" /><button class="pill" id="btnShowClientId" type="button">Show</button></div>
             </label>
             <p class="hint">Redirect URI in your Spotify app: <code>http://127.0.0.1:8888/callback</code></p>
           </div>
@@ -447,7 +447,7 @@
         <button class="icon-btn" id="btnCloseJam" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
       </div>
       <p class="hint">Paste the Jam link your friend sent. Spotify pops up for a moment so you can press <b>Join</b>, then it hides again and Sonquell shows the Jam.</p>
-      <label class="field"><span>Jam link</span><input id="jamLink" type="text" spellcheck="false" autocomplete="off" placeholder="https://open.spotify.com/socialsession/..." /></label>
+      <label class="field"><span>Jam link</span><div class="party-row"><input id="jamLink" type="text" spellcheck="false" autocomplete="off" placeholder="https://open.spotify.com/socialsession/..." /><button class="pill" id="btnShowJam" type="button" hidden>Show</button></div></label>
       <div class="jam-steps" id="jamSteps" hidden>
         <div><b>1</b> Spotify is opening the Jam</div>
         <div><b>2</b> Press <b>Join</b> in Spotify</div>
