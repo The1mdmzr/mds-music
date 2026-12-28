@@ -207,9 +207,33 @@ pub fn sonos_command(room: String, action: String, value: Option<u32>) -> Result
     }
 }
 
+/// "0:03:25" -> 205 seconds (None for NOT_IMPLEMENTED and the like).
+fn parse_time(t: &str) -> Option<u64> {
+    let p: Option<Vec<u64>> = t.trim().split(':').map(|x| x.parse().ok()).collect();
+    match p?.as_slice() {
+        [h, m, s] => Some(h * 3600 + m * 60 + s),
+        _ => None,
+    }
+}
+
+/// How many seconds into the song the speaker is. Used when Spotify's own number is stuck.
+#[tauri::command(async)]
+pub fn sonos_position(room: String) -> Option<u64> {
+    let z = pick(&zones(false).ok()?, &room)?;
+    let xml = soap(&z.coordinator, "/MediaRenderer/AVTransport/Control", "AVTransport", "GetPositionInfo", "<InstanceID>0</InstanceID>").ok()?;
+    parse_time(xml.split("<RelTime>").nth(1)?.split('<').next()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reads_position() {
+        assert_eq!(parse_time("0:03:25"), Some(205));
+        assert_eq!(parse_time("1:00:00"), Some(3600));
+        assert_eq!(parse_time("NOT_IMPLEMENTED"), None);
+        assert_eq!(parse_time(""), None);
+    }
     #[test]
     fn reads_groups() {
         let raw = "<ZoneGroupState>&lt;ZoneGroups&gt;&lt;ZoneGroup Coordinator=&quot;RINCON_A&quot; ID=&quot;x&quot;&gt;&lt;ZoneGroupMember UUID=&quot;RINCON_A&quot; Location=&quot;http://192.168.1.20:1400/xml/device_description.xml&quot; ZoneName=&quot;Living Room&quot;/&gt;&lt;ZoneGroupMember UUID=&quot;RINCON_B&quot; Location=&quot;http://192.168.1.21:1400/x.xml&quot; ZoneName=&quot;Kitchen&quot;/&gt;&lt;ZoneGroupMember UUID=&quot;RINCON_S&quot; Location=&quot;http://192.168.1.22:1400/x.xml&quot; ZoneName=&quot;Living Room&quot; Invisible=&quot;1&quot;/&gt;&lt;/ZoneGroup&gt;&lt;ZoneGroup Coordinator=&quot;RINCON_C&quot;&gt;&lt;ZoneGroupMember UUID=&quot;RINCON_C&quot; Location=&quot;http://192.168.1.30:1400/x.xml&quot; ZoneName=&quot;Bedroom&quot;/&gt;&lt;/ZoneGroup&gt;&lt;/ZoneGroups&gt;</ZoneGroupState>";

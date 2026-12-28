@@ -37,6 +37,15 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.8.4": [
+    "Fixed: the song timer jumping back to 0 every few seconds on devices where Spotify's position gets stuck",
+    "Fixed: Add to queue opened Spotify after any error. Now it only does that in a friend's Jam, on Free, or on a speaker Spotify locks",
+    "Party tab shows the Jam you're in: whose it is, for how long and what's playing, even after a restart. Invites copied from Sonquell carry your name",
+    "Far fewer Spotify requests while music plays in the Spotify app on this PC",
+    "Play, pause and skip keep working during a rate limit when music is on this PC",
+    "New song names show up instantly when Spotify plays on this PC",
+    "Fireplace: closing Sonquell puts your music volume back, and the fire holds still while you're in a full-screen game",
+  ],
   "0.8.3": [
     "Christmas theme: pine green with red and gold, a string of twinkling lights under the title bar, and a festive visualizer",
     "New Snow background: falls faster with the music and sparkles on the hi-hats (any theme can use it)",
@@ -636,14 +645,14 @@ const maskId = (id) => (id ? "•".repeat(Math.max(0, id.length - 5)) + id.slice
 // links people could use (a Jam invite lets anyone join and add to your queue): short dots + the end
 const maskLink = (link) => (link ? "••••••••••••" + link.slice(-5) : "");
 // A value kept hidden on screen (in case you're streaming) with a Show / Hide button; Copy copies it all.
-function secretRow(value, copyMsg) {
+function secretRow(value, copyMsg, copyValue = value) {
   const row = el("div", "invite");
   const span = el("span", null, maskLink(value));
   const show = el("button", "pill", "Show");
   let open = false;
   show.addEventListener("click", () => { open = !open; span.textContent = open ? value : maskLink(value); show.textContent = open ? "Hide" : "Show"; });
   const copy = el("button", "pill", "Copy");
-  copy.addEventListener("click", () => copyText(value, copyMsg));
+  copy.addEventListener("click", () => copyText(copyValue, copyMsg));
   row.append(span, show, copy);
   return row;
 }
@@ -801,6 +810,9 @@ document.addEventListener("pointerdown", () => sdk.player?.activateElement?.(), 
 // ---------- Jams (joined through the Spotify app; Spotify has no API for Jams) ----------
 const JAM_RE = /https:\/\/(?:open\.spotify\.com\/socialsession\/[A-Za-z0-9_-]+|spotify\.link\/[A-Za-z0-9_-]+)[^\s"]*/;
 const parseJam = (text) => JAM_RE.exec(text || "")?.[0] || null;
+// Invites copied from Sonquell read "MD's Jam on Spotify: https://…", so a friend's Sonquell knows whose it is
+const inviteText = (link) => (me?.display_name ? `${me.display_name}'s Jam on Spotify: ${link}` : link);
+const inviteName = (text) => /(?:^|\n)\s*([^\n]{1,40}?)['’]s Jam on Spotify:/.exec(text || "")?.[1].trim() || "";
 let rehideTimer;
 
 // a link filled in for you (from the clipboard) stays hidden until Show; one you type or paste is yours to see
@@ -822,7 +834,7 @@ function openJamModal(link = "") {
 function closeJamModal() { $("jamModal").classList.remove("open"); }
 
 // Opens a Jam in the Spotify app (shown for a while so its Join button can be pressed). Returns true on success.
-async function openJamInSpotify(link) {
+async function openJamInSpotify(link, name = "") {
   clearTimeout(rehideTimer);
   await invoke("set_hide_spotify", { on: false }).catch(() => {});
   try {
@@ -830,20 +842,21 @@ async function openJamInSpotify(link) {
     await invoke("open_spotify_link", { url: `spotify:socialsession:${id}` });
     setTimeout(() => invoke("show_spotify").catch(() => {}), 1200);
   } catch (e) { toast(String(e)); finishJam(); return false; }
-  party.history = [{ link, at: Date.now() }, ...party.history.filter((h) => h.link !== link)].slice(0, 5);
+  name ||= party.history.find((h) => h.link === link)?.name || "";
+  party.history = [{ link, name, at: Date.now() }, ...party.history.filter((h) => h.link !== link)].slice(0, 5);
   store.set("jamHistory", party.history);
-  setJamGuest(true);
+  setJamGuest(true, link, name);
   rehideTimer = setTimeout(finishJam, 90000);
   return true;
 }
 
 async function joinJam() {
-  const link = parseJam((jamShown ? $("jamLink").value : jamValue).trim());
+  const text = (jamShown ? $("jamLink").value : jamValue).trim(), link = parseJam(text);
   if (!link) { toast("Paste a Jam link (open.spotify.com/socialsession/… or spotify.link/…)"); return; }
   $("btnJoinJam").textContent = "Opening…";
-  if (!(await openJamInSpotify(link))) { $("btnJoinJam").textContent = "Join Jam"; return; }
+  if (!(await openJamInSpotify(link, inviteName(text)))) { $("btnJoinJam").textContent = "Join Jam"; return; }
   $("jamSteps").hidden = false;
-  $("btnJoinJam").textContent = "Done";
+  $("btnJoinJam").textContent = "I'm in";
   $("btnJoinJam").onclick = () => { closeJamModal(); finishJam(); };
 }
 
@@ -875,15 +888,19 @@ async function checkClipboard() {
   const text = await invoke("read_clipboard").catch(() => null);
   if (!text || text === lastClipboard) return;
   lastClipboard = text;
-  const jam = parseJam(text);
-  if (jam && party.hosting) {
+  const link0 = parseJam(text), cur = currentJam();
+  if (link0 && link0 === cur?.link) return; // the Jam we're already in
+  if (link0 && (party.hosting || (cur?.role === "host" && !cur.link))) {
     // this is the invite for the Jam we're hosting
-    party.invite = jam;
-    toast("Jam invite link ready, send it to your friends");
-    if (view.tab === "party") renderParty();
+    setJamHost(link0);
+    toast("Jam invite ready", { label: "Copy", run: () => copyText(inviteText(link0), "Invite copied, paste it to your friends") });
     return;
   }
-  if (jam) { toast("Jam link copied", { label: "Join", run: () => { switchTab("party"); joinFromParty(jam); } }); return; }
+  if (link0) {
+    const who = inviteName(text);
+    toast(who ? `Invite to ${who}'s Jam copied` : "Jam link copied", { label: "Join", run: () => { switchTab("party"); joinFromParty(text); } });
+    return;
+  }
   const link = parseLink(text);
   if (!link || link.uri === player.item?.uri) return;
   toast(`Spotify ${link.type} link copied`, { label: "Play", run: () => openLink(link) });
@@ -900,18 +917,90 @@ async function shareCurrent() {
 }
 
 // ---------- playback state ----------
-const player = { item: null, playing: false, progress: 0, duration: 0, at: performance.now(), volume: 50, deviceId: null, deviceName: "", restricted: false };
+const player = { item: null, playing: false, progress: 0, duration: 0, at: performance.now(), volume: 50, deviceId: null, deviceName: "", deviceType: "", restricted: false };
 let pollTimer = null, pollBusy = false, pollAgain = false, pollIdle = false;
 let endChecks = { uri: null, n: 0 }; // quick re-checks used up at the end of the current song
-// The Spotify app on this PC changed its window title (new song, or paused): check right away, then
-// every half second until Spotify's web API catches up with the new song (it lags a second or more).
-let titleWatch = { uri: null, n: 0 }, titleAt = 0;
-listen("spotify-title", () => {
-  if (!auth || Date.now() - titleAt < 1200) return;
-  titleAt = Date.now();
-  titleWatch = { uri: player.item?.uri || null, n: 8, playing: player.playing };
+// ---------- the Spotify app on this PC ----------
+// Its window title is "Artist - Song" while playing and "Spotify Premium" when paused, and changes the
+// moment the music does. Spotify's web API lags a second or more behind, so the title comes first and
+// the web fills in the art. It also means there's no need to keep asking while music plays here.
+let localTitle = "", localSong = null; // localSong: { artist, name } while the app is playing
+let titleWatch = { uri: null, n: 0 }; // quick checks left until the web API agrees with the title
+let previewOn = false; // the shown song name came from the title, the web hasn't caught up yet
+const plainText = (t) => String(t || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+function readTitle(raw) {
+  localTitle = String(raw || "");
+  const line = localTitle.split("\n").find((l) => l.includes(" - "));
+  const i = line ? line.indexOf(" - ") : -1;
+  localSong = i > 0 ? { artist: line.slice(0, i).trim(), name: line.slice(i + 3).trim() } : null;
+}
+const titleHas = (item) => !!localSong && !!item && plainText(localSong.artist + localSong.name).includes(plainText(item.name));
+const limited = () => Date.now() < rateLimitedUntil;
+// music is (or was last) playing in the Spotify app here, so its title and the media keys apply
+const isLocal = () => !!localTitle && !player.restricted && (player.deviceType === "Computer" || (limited() && !player.deviceType));
+// playing here and the title agrees: changes announce themselves
+const localWatch = () => player.playing && isLocal() && titleHas(player.item);
+// Does the web API's answer match what the Spotify app already shows? A late answer is ignored for a few seconds.
+function titleSettled(p) {
+  if (p && p.device?.type !== "Computer") return true;
+  if (!localSong) return !p?.is_playing;
+  if (!p?.is_playing) return false;
+  return titleHas(p.item) || (titleWatch.n <= 5 && !!p.item && p.item.uri !== titleWatch.uri);
+}
+function onTitle(raw) {
+  readTitle(raw);
+  if (!auth) return;
+  if (isLocal()) {
+    if (player.playing !== !!localSong) { player.progress = currentProgress(); player.at = performance.now(); player.playing = !!localSong; }
+    if (localSong && !titleHas(player.item)) {
+      if (limited()) {
+        // no art or length until Spotify answers again, so don't show the old song's
+        player.item = null; player.progress = 0; player.duration = 0;
+        for (const c of [$("coverA"), $("coverB")]) c.classList.remove("on");
+        $("coverEmpty").hidden = false;
+      }
+      previewOn = true;
+      swapText($("trackTitle"), localSong.name);
+      swapText($("trackArtist"), localSong.artist);
+    } else if (previewOn && player.item) endPreview();
+    renderPlayer();
+  }
+  titleWatch = { uri: player.item?.uri || null, n: 8 };
   pollSoon(250);
-});
+}
+function endPreview() {
+  previewOn = false;
+  if (player.item) { swapText($("trackTitle"), player.item.name); swapText($("trackArtist"), artistsOf(player.item)); }
+}
+listen("spotify-title", (e) => onTitle(e.payload));
+invoke("spotify_titles").then(readTitle).catch(() => {});
+
+// Some devices make Spotify report the same position over and over (often 0) while the song plays on.
+// Then Sonquell keeps its own clock instead of jumping back at every check.
+const clock = { uri: null, last: null, stuck: false, sonosAt: 0 };
+function applyProgress(p) {
+  const uri = p.item?.uri || null, rep = p.progress_ms;
+  const same = uri === clock.uri;
+  const now = currentProgress(); // before anything changes
+  if (same && (rep == null || rep === clock.last) && player.playing) {
+    clock.stuck = true;
+    player.progress = now; player.at = performance.now();
+    if (p.is_playing) sonosClock(uri);
+  } else if (!(same && rep === clock.last && clock.stuck)) { // paused while stuck: stay where we are
+    clock.stuck = false;
+    player.progress = rep || 0; player.at = performance.now();
+  }
+  clock.uri = uri; clock.last = rep ?? null;
+}
+// a linked Sonos knows its real position
+async function sonosClock(uri) {
+  if (!player.restricted || linkedForNow()?.kind !== "sonos" || Date.now() - clock.sonosAt < 10000) return;
+  clock.sonosAt = Date.now();
+  const secs = await invoke("sonos_position", { room: player.deviceName }).catch(() => null);
+  if (typeof secs !== "number" || player.item?.uri !== uri || !clock.stuck) return;
+  if (Math.abs(secs * 1000 - currentProgress()) > 1500) { player.progress = secs * 1000; player.at = performance.now(); }
+}
+
 // minimized counts as hidden (WebView2 doesn't always tell the page it's minimized)
 let minimized = false;
 const isHidden = () => document.hidden || minimized;
@@ -935,14 +1024,17 @@ async function poll() {
   pollBusy = true;
   try {
     const p = await api("/me/player");
-    if (!p) {
+    if (titleWatch.n > 0 && titleSettled(p)) titleWatch.n = 0;
+    if (titleWatch.n > 0) {
+      // the web is still behind the Spotify app: skip this answer
+    } else if (!p) {
       player.playing = false;
       player.deviceId = null;
       player.deviceName = "";
     } else {
+      applyProgress(p);
       player.playing = p.is_playing;
-      player.progress = p.progress_ms || 0;
-      player.at = performance.now();
+      player.deviceType = p.device?.type || "";
       player.deviceId = p.device?.id || null;
       player.deviceName = p.device?.name || "";
       player.restricted = !!p.device?.is_restricted;
@@ -952,7 +1044,9 @@ async function poll() {
       if (p.item && p.item.uri !== player.item?.uri) setTrack(p.item);
       else if (!p.item && p.currently_playing_type !== "track") player.item = player.item; // ads/podcasts: keep last
       player.duration = p.item?.duration_ms || player.duration;
+      if (typeof Fireplace !== "undefined") Fireplace.recover();
     }
+    if (previewOn && !titleWatch.n) endPreview();
   } catch {}
   pollBusy = false;
   renderPlayer();
@@ -964,13 +1058,13 @@ async function poll() {
   // Minimized (or hidden) with nothing playing and no stream overlay: stop asking entirely.
   // Opening the window or pressing anything starts it again.
   if (isHidden() && !player.playing && !overlayLive) { pollIdle = true; return; }
-  // while on screen and playing, every 3 s like before; the end-of-song and Spotify-app checks cover the rest
-  let delay = isHidden() && !overlayLive ? 20000 : !player.playing ? (appFocused ? 10000 : 15000) : appFocused ? 3000 : overlayLive ? 5000 : 9000;
+  // playing in the Spotify app on this PC: song changes and pauses announce themselves, so every 15 s is
+  // plenty. Anything else (phone, Sonos, Xbox) is checked every 3 s while on screen.
+  let delay = isHidden() && !overlayLive ? 20000 : localWatch() ? 15000 : !player.playing ? (appFocused ? 10000 : 15000) : appFocused ? 3000 : overlayLive ? 5000 : 9000;
   let endCheck = false;
   // still waiting for the song (or play/pause) the Spotify app already switched to
   if (titleWatch.n > 0) {
-    if (player.item?.uri !== titleWatch.uri || player.playing !== titleWatch.playing) titleWatch.n = 0;
-    else { titleWatch.n--; delay = Math.min(delay, 500); endCheck = true; }
+    titleWatch.n--; delay = Math.min(delay, 500); endCheck = true;
   }
   if (player.playing && player.duration) {
     const left = player.duration - currentProgress();
@@ -984,7 +1078,7 @@ async function poll() {
       if (endChecks.uri !== player.item?.uri) endChecks = { uri: player.item?.uri, n: 0 };
       endChecks.n++;
       delay = 1000; endCheck = true;
-    }
+    } else if (clock.stuck) { player.progress = 0; player.at = performance.now(); } // on repeat, with no position to go by
   }
   if (!endCheck) delay += Math.random() * 600; // spread friends' requests out a little
   if (pollAgain) { pollAgain = false; delay = 400; }
@@ -1007,6 +1101,7 @@ function swapText(el, text) {
 }
 function setTrack(item) {
   player.item = item;
+  previewOn = false;
   const art = bestImage(item.album?.images, 600);
   swapText($("trackTitle"), item.name);
   swapText($("trackArtist"), artistsOf(item));
@@ -1233,7 +1328,7 @@ function renderPlayer() {
   $("btnPlay").classList.toggle("playing", player.playing);
   if (!volumeDragging) setVolumeUI(player.volume);
   $("deviceLabel").textContent = player.deviceName ? `Playing on ${player.deviceName}` : "Choose a device";
-  if (!player.item) {
+  if (!player.item && !previewOn) {
     swapText($("trackTitle"), "Nothing playing");
     $("trackArtist").textContent = "\u00a0";
   }
@@ -1383,8 +1478,11 @@ function openSettingsSection(sec) {
   document.querySelector(`#setNav button[data-sec="${sec}"]`)?.click();
 }
 
+// While Spotify's web API is refusing requests, the PC's media keys still work on the Spotify app here.
+const useKeys = () => limited() && isLocal();
 async function togglePlay() {
   lastUserAction = Date.now();
+  if (useKeys()) return mediaKey("playpause"); // the window title reports back what happened
   if (settings.freeMode) { player.playing = !player.playing; renderPlayer(); return mediaKey("playpause"); }
   if (player.restricted) {
     const pausing = player.playing;
@@ -1403,6 +1501,7 @@ async function togglePlay() {
     }
   } catch (e) {
     if (isPremiumErr(e)) { enterFreeMode(); return mediaKey("playpause"); }
+    if (e.status === 429 && useKeys()) return mediaKey("playpause");
     toast(e.message);
   }
   pollSoon(400);
@@ -1410,11 +1509,12 @@ async function togglePlay() {
 
 async function skip(dir) {
   lastUserAction = Date.now();
-  if (settings.freeMode) return mediaKey(dir > 0 ? "next" : "prev");
+  if (settings.freeMode || useKeys()) return mediaKey(dir > 0 ? "next" : "prev");
   if (await viaSpeaker(dir > 0 ? "next" : "previous")) return pollSoon(1500);
   try { await api(dir > 0 ? "/me/player/next" : "/me/player/previous", { method: "POST" }); }
   catch (e) {
     if (isPremiumErr(e)) { enterFreeMode(); return mediaKey(dir > 0 ? "next" : "prev"); }
+    if (e.status === 429 && useKeys()) return mediaKey(dir > 0 ? "next" : "prev");
     toast(e.message);
   }
   pollSoon(400);
@@ -1910,30 +2010,54 @@ async function copyText(text, msg) {
 let queueData = null, queueTimer = null;
 // In a friend's Jam, Spotify accepts "add to queue" from other apps but quietly ignores it,
 // so songs go through the Spotify app instead. Joining from Sonquell marks you as a guest
-// for 8 hours, or until you host your own Jam or tap "I left the Jam".
-let jamGuestAt = store.get("jamGuestAt", 0);
-function setJamGuest(on) { jamGuestAt = on ? Date.now() : 0; store.set("jamGuestAt", jamGuestAt); if (view.tab === "party") renderParty(); }
-const inFriendsJam = () => jamGuestAt && Date.now() - jamGuestAt < 8 * 3600 * 1000;
+// until you leave it, host your own, or 8 hours pass.
+// Spotify tells apps nothing about Jams, so this is what Sonquell knows itself: { role, name, link, at }
+let jam = store.get("jam", null);
+const JAM_MAX = 8 * 3600 * 1000;
+const currentJam = () => (jam && Date.now() - jam.at < JAM_MAX ? jam : null);
+const inFriendsJam = () => currentJam()?.role === "guest";
+function setJam(j) { jam = j; if (j) store.set("jam", j); else store.del("jam"); if (view.tab === "party") renderParty(); }
+function setJamGuest(on, link = null, name = "") {
+  if (!on) return setJam(null);
+  const cur = currentJam(), same = cur?.role === "guest" && (!link || cur.link === link);
+  setJam({ role: "guest", link: link || (same ? cur.link : null), name: name || (same ? cur.name : ""), at: same ? cur.at : Date.now() });
+}
+function setJamHost(link) {
+  const cur = currentJam(), same = cur?.role === "host";
+  setJam({ role: "host", name: "", link: link || (same ? cur.link : null), at: same ? cur.at : Date.now() });
+}
 
 async function addToQueue(track) {
-  if (!settings.freeMode && !inFriendsJam()) {
-    try {
-      // No device_id first: lets Spotify put it in whatever session is playing (your own or a Jam you host)
-      try { await api("/me/player/queue", { method: "POST", query: { uri: track.uri } }); }
-      catch { await api("/me/player/queue", { method: "POST", query: { uri: track.uri, device_id: await ensureDevice() } }); }
-      // make sure it really landed, since Spotify can say OK and drop it
-      await new Promise((r) => setTimeout(r, 900));
-      const q = await fetchQueue();
-      const landed = !q || q.error || [q.currently_playing, ...(q.queue || [])].some((t) => t?.uri === track.uri);
-      if (landed) {
-        toast(`Added "${track.name}" to the queue`);
-        if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(600);
-        return;
-      }
-      // Spotify said OK but dropped it: that's what happens in a friend's Jam
-      setJamGuest(true);
-    } catch {}
+  if (settings.freeMode || inFriendsJam()) return queueInSpotify(track);
+  try {
+    // No device_id first: lets Spotify put it in whatever session is playing (your own or a Jam you host)
+    try { await api("/me/player/queue", { method: "POST", query: { uri: track.uri } }); }
+    catch (e) {
+      if (e.status !== 404) throw e; // 404: nothing is active yet, so name a device
+      await api("/me/player/queue", { method: "POST", query: { uri: track.uri, device_id: await ensureDevice() } });
+    }
+  } catch (e) {
+    if (isPremiumErr(e)) { enterFreeMode(); return queueInSpotify(track); }
+    if (player.restricted && e.status === 403) return queueInSpotify(track); // Sonos and the like: only Spotify's app can
+    return toast(`Couldn't add "${track.name}": ${e.message}`);
   }
+  // Make sure it really landed, since Spotify can say OK and drop it. The queue it reports can lag, so look twice.
+  for (const wait of [900, 1800]) {
+    await sleep(wait);
+    const q = await fetchQueue();
+    const list = q?.queue || [];
+    // can't read it, or it's too long to show everything: take Spotify's word for it
+    if (!q || q.error || list.length >= 20 || [q.currently_playing, ...list].some((t) => t?.uri === track.uri)) {
+      toast(`Added "${track.name}" to the queue`);
+      if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(600);
+      return;
+    }
+  }
+  // Dropped: that's what happens as a guest in a friend's Jam. Ask instead of assuming.
+  toast(`Spotify didn't queue "${track.name}". In a friend's Jam?`, { label: "Yes, add it", run: () => { setJamGuest(true); queueInSpotify(track); } });
+}
+
+async function queueInSpotify(track) {
   // Spotify only lets its own app add songs to a Jam you joined (and needs Premium otherwise), so hand off
   // to Spotify for this one song, then come straight back the moment it's in the queue.
   clearTimeout(freeRehide);
@@ -1986,7 +2110,7 @@ function refreshQueueSoon(ms = 500) {
   queueTimer = setTimeout(async () => {
     await fetchQueue();
     if (view.tab === "queue") renderQueue($("list"));
-    if (view.tab === "party") renderParty();
+    if (view.tab === "party") renderParty(true);
   }, ms);
 }
 
@@ -2044,14 +2168,13 @@ async function loadRecent() {
 }
 
 // ---------- party (Jams) ----------
-const party = { hosting: false, invite: null, history: store.get("jamHistory", []), joining: false };
+const party = { hosting: false, history: store.get("jamHistory", []), joining: false };
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 async function hostJam() {
   setJamGuest(false);
   party.hosting = true;
-  party.invite = null;
   clearTimeout(rehideTimer);
   await invoke("show_spotify").catch((e) => toast(String(e)));
   rehideTimer = setTimeout(finishJam, 180000);
@@ -2059,17 +2182,59 @@ async function hostJam() {
 }
 
 async function joinFromParty(link) {
-  const l = parseJam(link || "");
+  const l = parseJam(link || ""), name = inviteName(link);
   if (!l) { toast("Paste a Jam link (open.spotify.com/socialsession/… or spotify.link/…)"); return; }
   party.joining = true;
   renderParty();
-  if (!(await openJamInSpotify(l))) party.joining = false;
+  if (!(await openJamInSpotify(l, name))) party.joining = false;
   renderParty();
 }
 
-function renderParty() {
+const ago = (at) => { const m = Math.round((Date.now() - at) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + " min" : ""}`.trim() : `${Math.round(m / 1440)} d`; };
+
+// The Jam you're in right now: whose it is, for how long, what's playing.
+function jamCard(j) {
+  const c = el("div", "party-card jam-now");
+  const h = el("h4"); h.append(el("span", "live-dot"), j.role === "host" ? "You're hosting a Jam" : j.name ? `In ${j.name}'s Jam` : "In a friend's Jam");
+  c.append(h);
+  const t = ago(j.at);
+  c.append(el("p", null, (t === "just now" ? "Started just now" : `For ${t}`) + (player.item ? ` · ${player.item.name} by ${artistsOf(player.item)}` : "")));
+  if (j.role === "guest" && !j.name) {
+    const who = el("input", "jam-who"); who.placeholder = "Whose Jam is it?"; who.maxLength = 40; who.spellcheck = false;
+    const save = () => {
+      const name = who.value.trim();
+      if (!name || currentJam() !== j) return;
+      const past = party.history.find((x) => x.link === j.link);
+      if (past) { past.name = name; store.set("jamHistory", party.history); }
+      setJam({ ...j, name });
+    };
+    who.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+    who.addEventListener("change", save);
+    c.append(who);
+  }
+  if (j.role === "host") {
+    if (j.link) c.append(secretRow(j.link, "Invite copied, paste it to your friends", inviteText(j.link)));
+    else c.append(el("p", null, "Copy the invite link in Spotify and it shows up here."));
+  } else c.append(el("p", null, "Add to queue opens the song in Spotify, because Spotify only takes a guest's songs from its own app."));
+  const row = el("div", "party-row jam-btns");
+  if (j.role === "guest" && j.link) {
+    const again = el("button", "pill", "Rejoin");
+    again.addEventListener("click", () => joinFromParty(j.link));
+    row.append(again);
+  }
+  const left = el("button", "pill", j.role === "host" ? "I ended it" : "I left");
+  left.title = "Only clears it here. Leave the Jam itself in Spotify";
+  left.addEventListener("click", () => setJam(null));
+  row.append(left);
+  c.append(row);
+  return c;
+}
+
+function renderParty(auto = false) {
   if (view.tab !== "party") return;
   const box = $("list");
+  // a background refresh mustn't wipe what you're typing
+  if (auto && document.activeElement?.tagName === "INPUT" && box.contains(document.activeElement)) return;
   const keep = box.querySelector("#partyJoinInput")?.value || "";
   box.replaceChildren();
   setFoot("");
@@ -2081,6 +2246,9 @@ function renderParty() {
   }
   hero.append(orbs, el("h3", null, "Party"), el("p", null, "Listen together with Spotify Jam. Everyone hears the same songs and can add to the queue."));
   box.append(hero);
+
+  const j = currentJam();
+  if (j) box.append(jamCard(j));
 
   // host
   const host = el("div", "party-card");
@@ -2097,10 +2265,9 @@ function renderParty() {
       const d = el("div"); d.append(el("b", null, n), el("span", null, t)); steps.append(d);
     }
     host.append(steps);
-    if (party.invite) host.append(secretRow(party.invite, "Invite copied, paste it to your friends"));
     const row = el("div", "party-row"); row.style.marginTop = "10px";
     const done = el("button", "pill", "Done, hide Spotify");
-    done.addEventListener("click", () => { finishJam(); renderParty(); });
+    done.addEventListener("click", () => { finishJam(); setJamHost(); });
     row.append(done);
     host.append(row);
   }
@@ -2109,11 +2276,11 @@ function renderParty() {
   // join
   const join = el("div", "party-card");
   join.style.animationDelay = "60ms";
-  join.append(el("h4", null, "Join a friend's Jam"), el("p", null, party.joining ? "Spotify opened the Jam. Press Join there, then come back." : "Paste the invite link they sent you."));
+  join.append(el("h4", null, "Join a friend's Jam"), el("p", null, party.joining ? "Spotify opened the Jam. Press Join there, then press I'm in." : "Paste the invite link they sent you."));
   const row = el("div", "party-row");
   const input = el("input"); input.id = "partyJoinInput"; input.placeholder = "https://spotify.link/…"; input.value = keep; input.spellcheck = false; input.autocomplete = "off";
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") joinFromParty(input.value); });
-  const go = el("button", "pill go", party.joining ? "Done" : "Join");
+  const go = el("button", "pill go", party.joining ? "I'm in" : "Join");
   go.addEventListener("click", () => {
     if (party.joining) { party.joining = false; finishJam(); renderParty(); }
     else joinFromParty(input.value);
@@ -2121,16 +2288,6 @@ function renderParty() {
   row.append(input, go);
   join.append(row);
   box.append(join);
-
-  if (inFriendsJam()) {
-    const gc = el("div", "party-card");
-    gc.append(el("h4", null, "You're in a friend's Jam"));
-    gc.append(el("p", null, "Spotify only takes songs for a friend's Jam from its own app, so Add to queue opens the song in Spotify: right-click it there and pick Add to queue."));
-    const left = el("button", "pill", "I left the Jam");
-    left.addEventListener("click", () => setJamGuest(false));
-    gc.append(left);
-    box.append(gc);
-  }
 
   // queue
   const qc = el("div", "party-card");
@@ -2148,8 +2305,8 @@ function renderParty() {
     hc.append(el("h4", null, "Recent Jams"));
     for (const h of party.history) {
       const r = el("div", "jam-hist");
-      const mins = Math.round((Date.now() - h.at) / 60000);
-      r.append(el("span", null, mins < 60 ? `${mins} min ago` : mins < 1440 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} d ago`));
+      const when = ago(h.at);
+      r.append(el("span", null, (h.name ? `${h.name}'s Jam · ` : "") + (when === "just now" ? when : when + " ago")));
       const again = el("button", "pill", "Rejoin");
       again.addEventListener("click", () => joinFromParty(h.link));
       r.append(again);

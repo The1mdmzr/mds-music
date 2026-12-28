@@ -16,6 +16,27 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 
 static MINIMIZED: AtomicBool = AtomicBool::new(false);
+/// Set while the fireplace has your music turned down: closing then waits a moment so the page can
+/// put the volume back first.
+static CLOSE_GRACE: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn set_close_grace(on: bool) {
+    CLOSE_GRACE.store(on, Ordering::Relaxed);
+}
+
+/// The Spotify app's current window title(s), see spotify_window::titles.
+#[tauri::command(async)]
+fn spotify_titles() -> String {
+    #[cfg(windows)]
+    {
+        spotify_window::titles()
+    }
+    #[cfg(not(windows))]
+    {
+        String::new()
+    }
+}
 
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -598,7 +619,7 @@ fn main() {
                         let now = spotify_window::titles();
                         if now != last {
                             last = now;
-                            let _ = handle.emit("spotify-title", ());
+                            let _ = handle.emit("spotify-title", last.clone());
                         }
                     }
                 });
@@ -624,13 +645,24 @@ fn main() {
                 }
             }
             // closing the main window quits everything (song popups included)
-            if let WindowEvent::CloseRequested { .. } = event {
+            if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
-                    window.app_handle().exit(0);
+                    let app = window.app_handle().clone();
+                    if CLOSE_GRACE.swap(false, Ordering::Relaxed) {
+                        api.prevent_close();
+                        let _ = window.emit("app-closing", ());
+                        // the page quits as soon as the volume is back; never wait longer than this
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(2500));
+                            app.exit(0);
+                        });
+                    } else {
+                        app.exit(0);
+                    }
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, secure::secure_save, secure::secure_load, secure::secure_delete, fullscreen_app_running, quit_app, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, spotify_wait, focus_main, sonos::sonos_rooms, speakers::speakers_scan, speakers::speaker_command])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, secure::secure_save, secure::secure_load, secure::secure_delete, fullscreen_app_running, quit_app, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, spotify_wait, focus_main, set_close_grace, spotify_titles, sonos::sonos_position, sonos::sonos_rooms, speakers::speakers_scan, speakers::speaker_command])
         .build(tauri::generate_context!())
         .expect("error while running Sonquell")
         .run(|_app, event| {

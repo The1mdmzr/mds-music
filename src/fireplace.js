@@ -1,7 +1,7 @@
 // Fireplace: a cozy full-window scene with a crackling fire, your music turned down underneath it,
 // and three framed pictures on the wall: the visualizer, the song, and the lyrics.
 // Everything here is drawn and synthesized on the spot: no images, videos or sound files.
-/* global player, settings, currentProgress, fetchLyrics, api, viaSpeaker, invoke, toast, appWindow, applyAppearance, togglePlay, skip, isPremiumErr */
+/* global store, listen, minimized, gameRunning, player, settings, currentProgress, fetchLyrics, api, viaSpeaker, invoke, toast, appWindow, applyAppearance, togglePlay, skip, isPremiumErr */
 const Fireplace = (() => {
   const $ = (id) => document.getElementById(id);
   const root = $("fireplace");
@@ -180,6 +180,8 @@ const Fireplace = (() => {
     if (!open) return;
     raf = requestAnimationFrame(frame);
     if (now - lastFrame < 32) return; // ~30 fps is plenty for a fire, and half the work
+    // a game is full screen on another monitor (or we're minimized): hold the picture, keep the crackle
+    if (minimized || (settings.gamePause && gameRunning)) { lastFrame = now; return; }
     const dt = Math.min(4, (now - (lastFrame || now - 33)) / 16.7);
     lastFrame = now; t += dt / 60;
     kick *= Math.pow(0.9, dt);
@@ -256,6 +258,7 @@ const Fireplace = (() => {
     if (settings.freeMode || musicBefore == null) return;
     const v = Math.round((musicBefore * pct) / 100);
     player.volume = v;
+    store.set("fpRestore", { to: musicBefore, low: v }); // put back at the next start if we're cut off
     if (await viaSpeaker("volume", v)) return;
     try { await api("/me/player/volume", { method: "PUT", query: { volume_percent: v } }); }
     catch (e) { if (!isPremiumErr(e)) toast(e.message); }
@@ -281,7 +284,11 @@ const Fireplace = (() => {
     $("fpMusicVol").value = settings.fpMusic ?? 30;
     startSound();
     // turn the music down so the fire is the main sound
-    if (player.item && !settings.freeMode) { musicBefore = player.volume; setMusic(settings.fpMusic ?? 30); }
+    if (player.item && !settings.freeMode) {
+      musicBefore = player.volume;
+      invoke("set_close_grace", { on: true }).catch(() => {});
+      setMusic(settings.fpMusic ?? 30);
+    }
     else musicBefore = null;
     showControls();
     try { await appWindow.setFullscreen(true); } catch {}
@@ -297,9 +304,26 @@ const Fireplace = (() => {
     document.body.classList.remove("fireplace-open");
     applyAppearance();
     // music back to where it was
-    if (musicBefore != null) { const v = musicBefore; musicBefore = null; player.volume = v; if (!(await viaSpeaker("volume", v))) api("/me/player/volume", { method: "PUT", query: { volume_percent: v } }).catch(() => {}); }
+    clearTimeout(volTimer);
+    if (musicBefore != null) { const v = musicBefore; musicBefore = null; await restoreVolume(v); }
+    invoke("set_close_grace", { on: false }).catch(() => {});
     try { await appWindow.setFullscreen(false); } catch {}
   }
+  async function restoreVolume(v) {
+    player.volume = v;
+    if (!(await viaSpeaker("volume", v))) {
+      try { await api("/me/player/volume", { method: "PUT", query: { volume_percent: v } }); } catch { return; }
+    }
+    store.del("fpRestore");
+  }
+  // Sonquell was cut off with the fireplace open last time: put the music back, unless you've changed it since
+  function recover() {
+    const r = store.get("fpRestore", null);
+    if (!r || open || !player.deviceId) return;
+    if (player.volume === r.low) restoreVolume(r.to); else store.del("fpRestore");
+  }
+  // closing the window while the fireplace is open: volume back first, then quit
+  listen("app-closing", async () => { await closeScene().catch(() => {}); invoke("quit_app").catch(() => {}); });
 
   $("btnFireplace").addEventListener("click", openScene);
   $("fpClose").addEventListener("click", closeScene);
@@ -318,5 +342,5 @@ const Fireplace = (() => {
   addEventListener("keydown", (e) => { if (open && e.key === "Escape") closeScene(); });
   addEventListener("resize", () => { if (open) sizeFire(); });
 
-  return { isOpen: () => open, feed, open: openScene, close: closeScene };
+  return { isOpen: () => open, recover, feed, open: openScene, close: closeScene };
 })();
