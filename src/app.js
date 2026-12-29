@@ -17,6 +17,8 @@ const SCOPES = [
   "user-read-private",
   "user-read-email",
   "user-read-recently-played",
+  "user-top-read",
+  "user-follow-read",
   "streaming",
 ].join(" ");
 
@@ -37,6 +39,22 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.9.0": [
+    "Three tabs instead of six: Home, Search and Library. Queue is next to the heart, and Party, share and add to playlist are under the three dots",
+    "Home: jump back in, your mixes, on repeat, your playlists, forgotten favorites and new music from your artists. Log in again once to turn all of it on (Settings > Account)",
+    "Mixes: each one starts from one of your top artists and adds your other favorites. New every day",
+    "On repeat: your top songs and artists from the last 4 weeks, 6 months or year",
+    "Library has your saved albums and the artists you follow",
+    "Album and artist pages: click the song name or artist in the player, or right-click any song",
+    "Search finds artists, albums and public playlists too, and you can search inside a playlist or Liked Songs",
+    "Edit your playlists: drag songs to reorder, rename from the three dots, remove songs with Undo",
+    "Select several songs with Ctrl+click or Shift+click and add them to a playlist together",
+    "Clicking a song in Next up skips ahead to it instead of dropping the playlist you were in, and a song from search carries on with what was coming up",
+    "Sonquell now notes on this PC which day you last played a song, only for Forgotten favorites. Logging out deletes it",
+    "Fixed: the tab highlight ending up in the wrong place after resizing the window",
+    "Fixed: Liked and Recent could show every song twice after a double-click",
+    "Fixed: Load more could repeat songs in playlists that contain local files or podcasts",
+  ],
   "0.8.4": [
     "Fixed: the song timer jumping back to 0 every few seconds on devices where Spotify's position gets stuck",
     "Fixed: Add to queue opened Spotify after any error. Now it only does that in a friend's Jam, on Free, or on a speaker Spotify locks",
@@ -429,6 +447,9 @@ function logout() {
   // remove Spotify info kept from this account (Spotify's terms: delete on disconnect)
   recents.tracks = []; store.set("recents", recents);
   likedCache.clear();
+  clearLists();
+  clearHome();
+  clearSel();
   renderAccount();
 }
 
@@ -1038,6 +1059,7 @@ async function poll() {
       player.deviceId = p.device?.id || null;
       player.deviceName = p.device?.name || "";
       player.restricted = !!p.device?.is_restricted;
+      player.context = p.context?.uri || null;
       player.shuffle = !!p.shuffle_state;
       player.repeat = p.repeat_state || "off";
       if (p.device && typeof p.device.volume_percent === "number" && !volumeDragging) player.volume = p.device.volume_percent;
@@ -1099,7 +1121,11 @@ function swapText(el, text) {
   el.textContent = text;
   el.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 450, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
 }
+let trackSince = Date.now();
 function setTrack(item) {
+  if (player.item && player.item.uri !== item.uri && Date.now() - trackSince > 30000) notePlayed(player.item.uri);
+  trackSince = Date.now();
+  dropList("recent"); // there's a new song to show there
   player.item = item;
   previewOn = false;
   const art = bestImage(item.album?.images, 600);
@@ -1808,8 +1834,8 @@ function remember(query, track) {
   if (track) {
     const slim = {
       uri: track.uri, name: track.name, type: "track", duration_ms: track.duration_ms,
-      artists: (track.artists || []).map((a) => ({ name: a.name })),
-      album: { images: [{ url: bestImage(track.album?.images, 64), width: 64 }] },
+      artists: (track.artists || []).map((a) => ({ id: a.id, name: a.name })),
+      album: { id: track.album?.id, name: track.album?.name, images: [{ url: bestImage(track.album?.images, 64), width: 64 }] },
       at: Date.now(),
     };
     recents.tracks = [slim, ...recents.tracks.filter((t) => t.uri !== track.uri)].slice(0, 20);
@@ -1842,12 +1868,12 @@ function renderRecents() {
     list.append(sectionTitle("Recent searches", "Clear", () => { recents.queries = []; recents.tracks = []; store.set("recents", recents); renderRecents(); }));
     const chips = document.createElement("div");
     chips.className = "chips";
-    recents.queries.forEach((q, i) => {
+    recents.queries.slice(0, 5).forEach((q, i) => {
       const c = document.createElement("button");
       c.className = "chip";
       c.style.animationDelay = i * 30 + "ms";
       c.textContent = q;
-      c.addEventListener("click", () => { $("searchInput").value = q; view.query = q; runSearch(); });
+      c.addEventListener("click", () => { $("searchInput").value = q; view.query = q; setSearchKind("all"); runSearch(); });
       chips.append(c);
     });
     list.append(chips);
@@ -1891,7 +1917,8 @@ async function toggleLike(track) {
   try {
     await api("/me/library", { method: was ? "DELETE" : "PUT", query: { uris: item.uri } });
     toast(was ? "Removed from Liked Songs" : "Added to Liked Songs");
-    if (view.tab === "liked") loadLiked();
+    dropList("liked");
+    if (view.tab === "liked") showList(likedSrc, { filter: $("filterInput").value, scroll: $("list").scrollTop });
   } catch (e) {
     likedCache.set(item.uri, was);
     renderLike();
@@ -1912,17 +1939,17 @@ async function loadMyPlaylists() {
   return out;
 }
 
-function closeAddMenu() { $("addMenu").classList.remove("open"); $("btnAdd").classList.remove("open"); }
+function closeAddMenu() { $("addMenu").classList.remove("open"); $("btnMore").classList.remove("on"); }
 
 let addTarget = null; // the song the playlist menu adds
 async function openAddMenu(track) {
   if ($("addMenu").classList.contains("open") && !track) { closeAddMenu(); return; }
   addTarget = track || player.item;
-  if (!addTarget) { toast("Nothing playing"); return; }
-  $("addTitle").textContent = track ? `Add "${track.name}" to playlist` : "Add to playlist";
+  if (!addTarget || addTarget.length === 0) { toast("Nothing playing"); return; }
+  $("addTitle").textContent = Array.isArray(track) ? `Add ${track.length} song${track.length === 1 ? "" : "s"} to playlist` : track ? `Add "${track.name}" to playlist` : "Add to playlist";
   if (!hasScope("playlist-modify-private")) return needsRelogin("add songs to playlists");
   $("addMenu").classList.add("open");
-  $("btnAdd").classList.add("open");
+  $("btnMore").classList.add("on");
   const list = $("addList");
   list.replaceChildren(Object.assign(document.createElement("div"), { className: "pop-msg", textContent: "Loading…" }));
   try {
@@ -1949,8 +1976,11 @@ async function addToPlaylist(pl) {
   if (!item) return;
   closeAddMenu();
   try {
-    await api(`/playlists/${pl.id}/items`, { method: "POST", body: { uris: [item.uri] } });
-    toast(`Added to ${pl.name}`);
+    const uris = [].concat(item).map((t) => t.uri);
+    for (let i = 0; i < uris.length; i += 100) await api(`/playlists/${pl.id}/items`, { method: "POST", body: { uris: uris.slice(i, i + 100) } });
+    dropList(pl.uri);
+    toast(Array.isArray(item) ? `Added ${uris.length} song${uris.length === 1 ? "" : "s"} to ${pl.name}` : `Added to ${pl.name}`);
+    if (Array.isArray(item)) clearSel();
   } catch (e) { e.status === 403 ? needsRelogin("add songs to playlists") : toast(e.message); }
 }
 
@@ -1961,6 +1991,8 @@ async function createPlaylistAndAdd() {
     const pl = await api("/me/playlists", { method: "POST", body: { name, public: false } });
     $("newPlName").value = "";
     myPlaylists = null;
+    dropList("playlists");
+    delete homeData.pls;
     await addToPlaylist(pl);
   } catch (e) { e.status === 403 ? needsRelogin("create playlists") : toast(e.message); }
 }
@@ -1984,15 +2016,25 @@ function showMenu(ev, title, items) {
   m.style.top = Math.min(ev.clientY, innerHeight - h - 8) + "px";
 }
 document.addEventListener("click", () => $("ctxMenu").classList.remove("open"));
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("ctxMenu").classList.remove("open"); });
+document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if ($("ctxMenu").classList.contains("open")) $("ctxMenu").classList.remove("open"); else if (sel.size && e.target.tagName !== "INPUT") clearSel(); });
 
+// "Go to" entries for a song's artists and album (songs saved by older versions don't have the ids)
+function goToItems(track) {
+  const out = (track.artists || []).filter((a) => a.id).slice(0, 4).map((a) => ({ label: `Go to ${a.name}`, run: () => openArtist(a) }));
+  if (track.album?.id && track.album.name) out.push({ label: "Go to album", run: () => openAlbum(track.album) });
+  return out;
+}
 async function trackMenu(ev, track) {
   const liked = likedCache.get(track.uri);
+  const pl = view.tab === "page" ? view.src?.playlist : null, pg = view.pg;
   showMenu(ev, `${track.name} · ${artistsOf(track)}`, [
-    { label: "Play now", run: () => play({ uris: [track.uri] }) },
+    { label: "Play now", run: () => playThenGoBack(track) },
     { label: "Add to queue", run: () => addToQueue(track) },
     { label: liked ? "Remove from Liked Songs" : "Like", run: () => toggleLike(track) },
     { label: "Add to playlist…", run: () => openAddMenu(track) },
+    ...(ev.currentTarget?.classList?.contains("row") ? [{ label: sel.has(track.uri) ? "Unselect" : "Select", run: () => pick(track) }] : []),
+    ...(isMine(pl) ? [{ label: "Remove from this playlist", run: () => removeFromPlaylist(pl, pg, [track]) }] : []),
+    ...goToItems(track),
     { label: "Open in Spotify", run: () => invoke("open_spotify_link", { url: `https://open.spotify.com/track/${track.uri.split(":").pop()}` }).catch((e) => toast(String(e))) },
     { label: "Copy song link", run: () => copyText(`https://open.spotify.com/track/${track.uri.split(":").pop()}`, "Song link copied") },
   ]);
@@ -2131,12 +2173,12 @@ function renderQueue(box, { limit = 30, clear = true } = {}) {
   const next = (q.queue || []).filter((t) => t && t.type === "track").slice(0, limit);
   section(next.length ? "Next up" : "Nothing queued. Right-click any song and choose Add to queue");
   next.forEach((t, i) => {
-    const row = trackRow(t, () => play({ uris: [t.uri] }));
+    const row = trackRow(t, () => playFromQueue(t, (q.queue || []).indexOf(t)));
     const num = document.createElement("span");
     num.className = "q-num";
     num.textContent = i + 1;
     row.prepend(num);
-    row.title = "Click to play now, right-click for more";
+    row.title = "Click to skip ahead to this song, right-click for more";
     row.style.setProperty("--i", Math.min(i, 18));
     box.append(row);
   });
@@ -2147,24 +2189,6 @@ async function loadQueue() {
   setFoot("Loading…");
   await fetchQueue();
   if (view.tab === "queue") renderQueue($("list"));
-}
-
-// ---------- recently played ----------
-async function loadRecent() {
-  clearList();
-  setFoot("Loading…");
-  try {
-    const j = await api("/me/player/recently-played", { query: { limit: 50 } });
-    if (view.tab !== "recent") return;
-    // drop back-to-back repeats of the same song
-    const tracks = [];
-    for (const it of j.items || []) if (it?.track && tracks[tracks.length - 1]?.uri !== it.track.uri) tracks.push(it.track);
-    appendTracks(tracks, (_t, index) => play({ uris: view.tracks.slice(index, index + 50).map((x) => x.uri) }));
-    setFoot(view.tracks.length ? "" : "Nothing played recently");
-  } catch (e) {
-    if (e.status === 401 || e.status === 403) { setFoot("Log in again to see recently played"); needsRelogin("see recently played"); }
-    else setFoot(e.message);
-  }
 }
 
 // ---------- party (Jams) ----------
@@ -2319,7 +2343,13 @@ function renderParty(auto = false) {
 // ---------- mini player ----------
 let mini = null; // saved window size/position while in mini mode
 const MINI_SIZES = { full: { w: 460, h: 150, min: [360, 130] }, bar: { w: 400, h: 64, min: [300, 56] }, square: { w: 240, h: 240, min: [170, 170] } };
+function placeLike() {
+  // the heart sits with the play buttons in the mini player, next to the volume otherwise
+  if (mini) $("btnPrev").before($("btnLike")); else $("btnQueue").before($("btnLike"));
+  $("btnLike").className = $("btnLike").className.replace(/\b(ctrl side|mini-btn)\b/, mini ? "ctrl side" : "mini-btn");
+}
 function applyMiniClass() {
+  placeLike();
   document.body.classList.toggle("mini-bar", settings.miniStyle === "bar");
   document.body.classList.toggle("mini-square", settings.miniStyle === "square");
 }
@@ -2368,11 +2398,11 @@ async function toggleMini() {
       await appWindow.setSize(new PhysicalSize(saved.size.width, saved.size.height));
       await appWindow.setPosition(new PhysicalPosition(saved.pos.x, saved.pos.y));
       document.body.classList.remove("mini", "mini-bar", "mini-square");
+      placeLike();
     }
   } catch (e) {
     toast("Mini player: " + (e?.message || e));
   }
-  requestAnimationFrame(moveTabIndicator);
 }
 
 // drag the mini player from anywhere that isn't a control
@@ -2397,7 +2427,8 @@ async function toggleMute() {
 }
 
 // ---------- library list ----------
-const view = { tab: "search", query: "", next: null, tracks: [], playlist: null };
+// tab is "page" while a playlist, album or artist is open; home is the tab it was opened from
+const view = { tab: "home", home: "home", prev: "home", query: "", kind: "all", tracks: [], src: null, pg: null, page: null, stack: [] };
 
 function trackRow(track, onClick) {
   const row = document.createElement("div");
@@ -2413,7 +2444,8 @@ function trackRow(track, onClick) {
   txt.append(name, by);
   const dur = document.createElement("div"); dur.className = "dur"; dur.textContent = fmt(track.duration_ms);
   row.append(img, txt, dur);
-  row.addEventListener("click", onClick);
+  if (sel.has(track.uri)) row.classList.add("picked");
+  row.addEventListener("click", (e) => (e.ctrlKey || e.shiftKey || sel.size ? pick(track, e.shiftKey) : onClick(e)));
   row.addEventListener("contextmenu", (e) => trackMenu(e, track));
   return row;
 }
@@ -2434,7 +2466,7 @@ function djRow() {
   return row;
 }
 
-function playlistRow(pl) {
+function playlistRow(pl, query) {
   const row = document.createElement("div");
   row.className = "row";
   const art = bestImage(pl.images, 64);
@@ -2446,7 +2478,8 @@ function playlistRow(pl) {
   const by = document.createElement("div"); by.className = "by"; by.textContent = pl.owner?.display_name || "";
   txt.append(name, by);
   row.append(img, txt);
-  row.addEventListener("click", () => openPlaylist(pl));
+  row.addEventListener("click", () => { if (query) remember(query); openPlaylist(pl); });
+  row.addEventListener("contextmenu", (e) => playlistMenu(e, pl));
   return row;
 }
 
@@ -2456,12 +2489,12 @@ function markCurrent() {
 }
 
 function setFoot(text) { $("listFoot").textContent = text; }
-function clearList() { $("list").replaceChildren(); view.tracks = []; view.next = null; }
+function clearList() { $("list").replaceChildren(); view.tracks = []; }
 
-function addMoreButton(loader) {
+function addMoreButton(loader, label = "Load more") {
   const b = document.createElement("button");
   b.className = "pill more";
-  b.textContent = "Load more";
+  b.textContent = label;
   b.addEventListener("click", () => { b.remove(); loader(); });
   $("list").append(b);
 }
@@ -2479,105 +2512,917 @@ function appendTracks(tracks, playFn) {
   markCurrent();
 }
 
-// Search
-let searchTimer;
-async function runSearch(more = false) {
+// ---------- saved lists ----------
+// Songs already loaded are kept for a few minutes, so changing tabs or pressing Back doesn't ask Spotify again.
+// Each saved list loads one page at a time, and two requests for the same page share one answer.
+const LIST_TTL = 5 * 60000, LIST_STEP = 100, LOAD_ALL_MAX = 2000;
+const lists = new Map(); // key -> { items, offset, next, total, loaded, at, ttl, shown, busy }
+let viewTok = 0; // goes up whenever the list shows something else; late answers check it and drop out
+function dropList(key) { lists.delete(key); }
+function clearLists() { lists.clear(); searchData = null; myPlaylists = null; }
+function newList(key) {
+  const pg = { items: [], offset: 0, next: true, total: 0, loaded: false, at: Date.now(), ttl: LIST_TTL, shown: 0, busy: null };
+  lists.delete(key);
+  lists.set(key, pg);
+  if (lists.size > 40) lists.delete(lists.keys().next().value);
+  return pg;
+}
+function fetchMore(pg, src) {
+  if (pg.busy) return pg.busy;
+  const p = (async () => {
+    const j = await src.get(pg.offset, pg);
+    const raw = j?.items || [];
+    raw.forEach((x, i) => {
+      const t = src.pick(x);
+      if (!t || (src.songs && (t.is_local || t.type !== "track"))) return;
+      pg.items.push(src.songs ? { ...t, pos: pg.offset + i } : t); // pos: its place in the playlist, counting hidden ones
+    });
+    if (src.tidy) pg.items = src.tidy(pg.items);
+    pg.offset += raw.length;
+    pg.next = !!j?.next && raw.length > 0;
+    pg.total = j?.total ?? pg.offset;
+    pg.loaded = true;
+  })().finally(() => { pg.busy = null; });
+  pg.busy = p;
+  return p;
+}
+
+// src: { key, get(offset), pick(item), songs, row(item), play(item, list), empty, err(e), head(), filter }
+async function showList(src, { force = false, scroll = 0, filter = "" } = {}) {
+  const tok = ++viewTok;
+  clearList();
+  let pg = lists.get(src.key);
+  if (!pg || force || Date.now() - pg.at > pg.ttl) pg = newList(src.key);
+  view.src = src;
+  view.pg = pg;
+  $("filterBox").hidden = !src.filter;
+  $("filterInput").value = filter;
+  if (src.filter) $("filterInput").placeholder = src.filter;
+  if (!pg.loaded) {
+    setFoot("Loading…");
+    try { await fetchMore(pg, src); } catch (e) {
+      if (tok === viewTok) setFoot(src.err ? src.err(e) : e.message);
+      return;
+    }
+    if (tok !== viewTok) return;
+  }
+  if ($("filterInput").value.trim() && src.filter) renderFiltered();
+  else renderRows(0, Math.max(pg.shown, LIST_STEP));
+  if (scroll) $("list").scrollTo({ top: scroll, behavior: "instant" });
+}
+function drawItems(items) {
+  const { src, pg } = view;
+  if (src.songs) return appendTracks(items, (t) => src.play(t, pg.items));
+  items.forEach((it, i) => {
+    const row = src.row(it);
+    row.style.setProperty("--i", Math.min(i, 18));
+    $("list").append(row);
+  });
+}
+function renderRows(from, count) {
+  const { src, pg } = view;
+  if (!from && src.head) src.head();
+  drawItems(pg.items.slice(from, from + count));
+  pg.shown = Math.min(pg.items.length, from + count);
+  setFoot(pg.items.length || pg.next ? "" : src.empty);
+  if (pg.shown < pg.items.length || pg.next) addMoreButton(moreRows);
+}
+async function moreRows() {
+  const { src, pg } = view, tok = viewTok, from = pg.shown;
+  if (from >= pg.items.length && pg.next) {
+    setFoot("Loading…");
+    try { await fetchMore(pg, src); } catch (e) {
+      if (tok === viewTok) { setFoot(e.message); addMoreButton(moreRows); }
+      return;
+    }
+    if (tok !== viewTok || view.pg !== pg || $("filterInput").value.trim()) return;
+  }
+  renderRows(from, LIST_STEP);
+}
+
+// Search inside a playlist or Liked Songs. Looks through what's loaded; loading the rest is a button,
+// because a big list takes many requests and everyone shares one limit.
+const plain = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function renderFiltered() {
+  const { src, pg } = view;
+  if (!src?.filter || !pg?.loaded) return;
+  const words = plain($("filterInput").value).split(/\s+/).filter(Boolean);
+  viewTok++;
+  clearList();
+  if (!words.length) return renderRows(0, Math.max(pg.shown, LIST_STEP));
+  const hits = pg.items.filter((t) => { const hay = plain(`${t.name} ${artistsOf(t)} ${t.album?.name || ""}`); return words.every((w) => hay.includes(w)); });
+  drawItems(hits.slice(0, 200));
+  const left = Math.max(0, pg.total - pg.offset);
+  setFoot(`${hits.length > 200 ? "First 200 of " + hits.length : hits.length || "No"} match${hits.length === 1 ? "" : "es"}${pg.next ? ` in the first ${pg.offset} songs` : ""}`);
+  if (pg.next) addMoreButton(loadRest, `Search the other ${left} songs`);
+}
+async function loadRest() {
+  const { src, pg } = view, tok = viewTok, stop = pg.offset + LOAD_ALL_MAX;
+  try {
+    while (pg.next && pg.offset < stop) {
+      setFoot(`Loading songs… ${pg.offset} of ${pg.total}`);
+      await fetchMore(pg, src);
+      if (view.pg !== pg) return; // went somewhere else; what's loaded stays saved
+      if (tok !== viewTok) return; // typed something new, which already searched what had loaded
+      await sleep(120);
+    }
+    pg.ttl = 30 * 60000; // took a lot of requests, so keep it longer
+  } catch (e) { toast(e.message); }
+  if (tok === viewTok && view.pg === pg) renderFiltered();
+}
+
+// ---------- search ----------
+let searchTimer, searchData = null; // { q, at, track, artist, album, playlist } each { items, next }
+const SEARCH_KINDS = { track: "Songs", artist: "Artists", album: "Albums", playlist: "Playlists" };
+const setSearchKind = (k) => { view.kind = k; };
+async function runSearch({ scroll = 0 } = {}) {
+  const tok = ++viewTok;
   if (!auth) return;
   const q = view.query.trim();
-  if (parseJam(q) && !more) { $("searchInput").value = ""; view.query = ""; renderRecents(); openJamModal(parseJam(q)); return; }
+  if (parseJam(q)) { $("searchInput").value = ""; view.query = ""; renderRecents(); openJamModal(parseJam(q)); return; }
   const link = parseLink(q);
-  if (link && !more) { clearList(); setFoot(""); $("searchInput").value = ""; view.query = ""; openLink(link); renderRecents(); return; }
-  if (!more) clearList();
+  if (link) { clearList(); setFoot(""); $("searchInput").value = ""; view.query = ""; openLink(link); renderRecents(); return; }
+  clearList();
   if (!q) { renderRecents(); return; }
-  setFoot("Searching…");
-  try {
-    const offset = more ? view.tracks.length : 0;
-    const j = await api("/search", { query: { q, type: "track", limit: 10, offset } });
-    if (q !== view.query.trim() || view.tab !== "search") return;
-    appendTracks(j.tracks?.items || [], (t) => { remember(q, t); play({ uris: [t.uri] }); });
-    setFoot(view.tracks.length ? "" : "No results");
-    if (j.tracks?.next) addMoreButton(() => runSearch(true));
-  } catch (e) { setFoot(e.message); }
-}
-
-// Liked songs
-async function loadLiked(more = false) {
-  if (!more) { clearList(); setFoot("Loading…"); }
-  try {
-    const j = await api("/me/tracks", { query: { limit: 50, offset: more ? view.tracks.length : 0 } });
-    if (view.tab !== "liked") return;
-    appendTracks((j.items || []).map((x) => x.track), (_t, index) => {
-      const uris = view.tracks.slice(index, index + 100).map((x) => x.uri);
-      play({ uris });
-    });
-    setFoot(view.tracks.length ? "" : "No liked songs");
-    if (j.next) addMoreButton(() => loadLiked(true));
-  } catch (e) { setFoot(e.message); }
-}
-
-// Playlists
-async function loadPlaylists(more = false) {
-  if (!more) { clearList(); view.playlists = 0; setFoot("Loading…"); }
-  try {
-    const j = await api("/me/playlists", { query: { limit: 50, offset: more ? view.playlists : 0 } });
-    if (view.tab !== "playlists" || view.playlist) return;
-    if (!more) $("list").append(djRow());
-    let shown = 0;
-    for (const pl of j.items || []) {
-      if (!pl) continue;
-      const row = playlistRow(pl);
-      row.style.setProperty("--i", Math.min(shown++, 18));
-      $("list").append(row);
-      view.playlists++;
-    }
-    setFoot(view.playlists ? "" : "No playlists");
-    if (j.next) addMoreButton(() => loadPlaylists(true));
-  } catch (e) { setFoot(e.message); }
-}
-
-async function openPlaylist(pl, more = false) {
-  view.playlist = pl;
-  $("listHeader").hidden = false;
-  $("listTitle").textContent = pl.name;
-  if (!more) { clearList(); setFoot("Loading…"); }
-  try {
-    const j = await api(`/playlists/${pl.id}/items`, { query: { limit: 50, offset: more ? view.tracks.length : 0 } });
-    if (view.playlist !== pl) return;
-    appendTracks((j.items || []).map((x) => x.item || x.track), (t) =>
-      play({ context_uri: pl.uri, offset: { uri: t.uri } })
-    );
-    setFoot(view.tracks.length ? "" : "Empty playlist");
-    if (j.next) addMoreButton(() => openPlaylist(pl, true));
-  } catch (e) {
-    setFoot(e.status === 403 || e.status === 404
-      ? "Spotify only lets apps list songs in playlists you own. Press Play to play it anyway."
-      : e.message);
+  if (!searchData || searchData.q !== q || Date.now() - searchData.at > LIST_TTL) {
+    setFoot("Searching…");
+    try {
+      // songs, artists, albums and playlists come back in one request
+      const j = await api("/search", { query: { q, type: "track,artist,album,playlist", limit: 10 } });
+      if (tok !== viewTok) return;
+      const part = (p) => ({ items: (p?.items || []).filter(Boolean), offset: p?.items?.length || 0, next: !!p?.next });
+      searchData = { q, at: Date.now(), track: part(j?.tracks), artist: part(j?.artists), album: part(j?.albums), playlist: part(j?.playlists) };
+    } catch (e) { if (tok === viewTok) setFoot(e.message); return; }
   }
+  renderSearch();
+  if (scroll) $("list").scrollTo({ top: scroll, behavior: "instant" });
+}
+function renderSearch() {
+  const d = searchData, k = view.kind;
+  clearList();
+  const songs = (items) => appendTracks(items, (t) => { remember(d.q, t); playThenGoBack(t); });
+  const others = (items) => items.forEach((x) => $("list").append(({ artist: artistRow, album: albumRow, playlist: playlistRow })[x.type](x, d.q)));
+  setFoot("");
+  if (k === "all") {
+    const add = (kind, count, draw) => {
+      if (!d[kind].items.length) return;
+      const more = d[kind].items.length > count || d[kind].next;
+      $("list").append(sectionTitle(SEARCH_KINDS[kind], more ? "See all" : "", () => { setSearchKind(kind); renderSearch(); $("list").scrollTo({ top: 0, behavior: "instant" }); }));
+      draw(d[kind].items.slice(0, count));
+    };
+    add("track", 6, songs);
+    add("artist", 3, others);
+    add("album", 3, others);
+    add("playlist", 3, others);
+    if (!$("list").childElementCount) setFoot("No results");
+    return;
+  }
+  $("list").append(sectionTitle(SEARCH_KINDS[k], "Show everything", () => { setSearchKind("all"); renderSearch(); }));
+  (k === "track" ? songs : others)(d[k].items);
+  if (!d[k].items.length) setFoot("No results");
+  if (d[k].next) addMoreButton(async () => {
+    const tok = viewTok, part = d[k];
+    setFoot("Loading…");
+    try {
+      const j = await api("/search", { query: { q: d.q, type: k, limit: 10, offset: part.offset } });
+      const p = j?.[k + "s"], have = new Set(part.items.map((x) => x.uri));
+      part.items.push(...(p?.items || []).filter((x) => x && !have.has(x.uri)));
+      part.offset += p?.items?.length || 0;
+      part.next = !!p?.next && !!p.items.length;
+    } catch (e) { toast(e.message); }
+    if (tok !== viewTok || view.kind !== k || searchData !== d) return;
+    const top = $("list").scrollTop;
+    renderSearch();
+    $("list").scrollTo({ top, behavior: "instant" });
+  });
 }
 
-function moveTabIndicator() {
-  const active = document.querySelector(".tab.active");
-  if (!active) return;
-  $("tabInd").style.width = active.offsetWidth + "px";
-  $("tabInd").style.transform = `translateX(${active.offsetLeft}px)`;
+// A search result plays right away, then whatever was coming up next carries on after it.
+let followOn = new Set(); // songs from the last time this ran, which have no playlist behind them any more
+let playBusy = false; // two fast clicks would skip or start twice
+async function playThenGoBack(track) {
+  if (playBusy) return;
+  playBusy = true;
+  try {
+    let rest = [];
+    const fromList = /^spotify:(?:user:[^:]+:)?(playlist|album|artist|collection)/.test(player.context || "") || (!player.context && followOn.has(player.item?.uri));
+    if (player.playing && fromList && player.repeat !== "track" && !settings.freeMode && !inFriendsJam()) {
+      const q = await fetchQueue();
+      if (q && !q.error) rest = [...new Set((q.queue || []).filter((t) => t?.type === "track" && !t.is_local).map((t) => t.uri))].filter((u) => u !== track.uri);
+    }
+    followOn = new Set([track.uri, ...rest]);
+    await play({ uris: [track.uri, ...rest] });
+  } finally { playBusy = false; }
+}
+// Clicking a song in Next up jumps forward to it, so the playlist keeps going from there.
+async function playFromQueue(track, index) {
+  if (settings.freeMode || player.restricted) return play({ uris: [track.uri] });
+  if (playBusy) return;
+  playBusy = true;
+  try {
+    const q = await fetchQueue(); // it may have moved on since it was drawn
+    const list = (!q?.error && q?.queue) || [];
+    const at = list[index]?.uri === track.uri ? index : list.findIndex((t) => t?.uri === track.uri);
+    if (at < 0) return await play({ uris: [track.uri] });
+    if (at >= 10) return await play({ uris: list.slice(at).filter((t) => t?.type === "track" && !t.is_local).map((t) => t.uri) });
+    lastUserAction = Date.now();
+    try { for (let i = 0; i <= at; i++) await api("/me/player/next", { method: "POST" }); }
+    catch (e) { if (isPremiumErr(e)) enterFreeMode(); else toast(e.message); }
+    pollSoon(500);
+    refreshQueueSoon(1200);
+  } finally { playBusy = false; }
 }
 
-function switchTab(tab) {
-  view.tab = tab;
-  view.playlist = null;
-  for (const b of document.querySelectorAll(".tab")) b.classList.toggle("active", b.dataset.tab === tab);
-  moveTabIndicator();
-  setTimeout(moveTabIndicator, 180);
-  setTimeout(moveTabIndicator, 450); // labels animate open, so follow them
+// ---------- tabs with lists ----------
+const isMine = (pl) => !!pl && ((!!me?.id && pl.owner?.id === me.id) || !!pl.collaborative);
+const likedSrc = {
+  key: "liked", songs: true, filter: "Search in Liked Songs", empty: "No liked songs",
+  get: (offset) => api("/me/tracks", { query: { limit: 50, offset } }),
+  pick: (x) => x?.track && { ...x.track, added_at: x.added_at },
+  play: (t, all) => { const i = all.indexOf(t); play({ uris: all.slice(i, i + 100).map((x) => x.uri) }); },
+};
+const recentSrc = {
+  key: "recent", songs: true, empty: "Nothing played recently",
+  get: async () => ({ items: (await api("/me/player/recently-played", { query: { limit: 50 } }))?.items || [], next: null }),
+  pick: (x) => x?.track,
+  tidy: (items) => items.filter((t, i) => !i || items[i - 1].uri !== t.uri), // drop back-to-back repeats
+  play: (t, all) => { const i = all.indexOf(t); play({ uris: all.slice(i, i + 50).map((x) => x.uri) }); },
+  err: (e) => {
+    if (e.status !== 401 && e.status !== 403) return e.message;
+    needsRelogin("see recently played");
+    return "Log in again to see recently played";
+  },
+};
+const playlistsSrc = {
+  key: "playlists", empty: "No playlists",
+  get: (offset) => api("/me/playlists", { query: { limit: 50, offset } }),
+  pick: (x) => x,
+  row: (pl) => playlistRow(pl),
+  head: () => $("list").append(djRow()),
+};
+const albumsSrc = {
+  key: "albums", empty: "No saved albums",
+  get: (offset) => api("/me/albums", { query: { limit: 50, offset } }),
+  pick: (x) => x?.album,
+  row: (a) => albumRow(a),
+};
+const artistsSrc = {
+  key: "artists", empty: "You don't follow any artists yet",
+  // this list is paged by the last artist seen, not by a number
+  get: async (_offset, pg) => {
+    if (!hasScope("user-follow-read")) throw Object.assign(new Error("Log in again to see artists you follow"), { status: 403 });
+    const j = (await api("/me/following", { query: { type: "artist", limit: 50, after: pg.after } }))?.artists;
+    pg.after = j?.cursors?.after || undefined;
+    return { items: j?.items, next: pg.after && j.next, total: j?.total };
+  },
+  pick: (x) => x,
+  row: (a) => artistRow(a),
+  err: (e) => {
+    if (e.status !== 401 && e.status !== 403) return e.message;
+    needsRelogin("see artists you follow");
+    return "Log in again to see artists you follow";
+  },
+};
+const TAB_LISTS = { liked: likedSrc, recent: recentSrc, playlists: playlistsSrc, albums: albumsSrc, artists: artistsSrc };
+
+// ---------- pages: playlist, album, artist ----------
+const idOf = (x) => x?.id || String(x?.uri || "").split(":").pop();
+function openPage(page) {
+  const from = { scroll: $("list").scrollTop, filter: view.src?.filter ? $("filterInput").value : "" };
+  if (view.tab === "page") {
+    if (view.page.uri === page.uri) return;
+    view.stack.push({ ...from, page: view.page });
+  } else { view.stack = [from]; view.home = view.tab; }
+  renderPage(page);
+}
+function goBack() {
+  if (OVER[view.tab]) return switchTab(view.prev);
+  const last = view.stack.pop();
+  if (last?.page) renderPage(last.page, last);
+  else switchTab(view.home, last || {});
+}
+function renderPage(page, opts = {}) {
+  view.tab = "page";
+  view.page = page;
+  view.src = view.pg = null;
+  $("searchBox").hidden = $("libKinds").hidden = $("filterBox").hidden = true;
+  showHeader(page.name, { playable: true, menu: page.type === "playlist" });
+  renderNav();
+  if (page.type === "playlist") showList(playlistSrc(page), opts);
+  if (page.type === "album") showList(albumSrc(page), opts);
+  if (page.type === "artist") showArtist(page, opts);
+  if (page.type === "mix") showMix(page, opts);
+  if (page.type === "top") showTop(page, opts);
+  renderSel();
+}
+function pageInfo(images, text) {
+  const d = el("div", "page-info");
+  const art = bestImage(images, 160);
+  if (art) { const img = el("img"); img.src = art; img.alt = ""; d.append(img); }
+  d.append(el("span", null, text));
+  $("list").append(d);
+}
+
+function playlistSrc(pl) {
+  return {
+    key: pl.uri, songs: true, filter: "Search in this playlist", empty: "Empty playlist", playlist: pl,
+    get: (offset) => api(`/playlists/${pl.id}/items`, { query: { limit: 50, offset } }),
+    pick: (x) => x?.item || x?.track,
+    play: (t) => play({ context_uri: pl.uri, offset: { uri: t.uri } }),
+    err: (e) => (e.status === 403 || e.status === 404 ? "Spotify won't share this playlist's songs with other apps. Press Play to play it anyway." : e.message),
+  };
+}
+const openPlaylist = (pl) => openPage({ ...pl, type: "playlist" });
+
+const year = (a) => String(a?.release_date || "").slice(0, 4);
+const albumKind = (a) => ({ single: a.total_tracks > 3 ? "EP" : "Single", compilation: "Compilation" })[a.album_type] || "Album";
+function albumSrc(page) {
+  const src = {
+    key: page.uri, songs: true, empty: "No songs",
+    get: async (offset) => {
+      if (offset) return api(`/albums/${idOf(page)}/tracks`, { query: { limit: 50, offset } });
+      const a = await api(`/albums/${idOf(page)}`);
+      Object.assign(page, { name: a.name, images: a.images, artists: a.artists, release_date: a.release_date, album_type: a.album_type, total_tracks: a.total_tracks });
+      if (view.page === page) $("listTitle").textContent = $("listTitle").title = page.name;
+      return a.tracks;
+    },
+    // songs on an album come without the album itself, which the cover, menus and likes need
+    pick: (t) => t && { ...t, album: { id: idOf(page), uri: page.uri, name: page.name, images: page.images } },
+    play: (t) => play({ context_uri: page.uri, offset: { uri: t.uri } }),
+    head: () => pageInfo(page.images, [artistsOf(page), albumKind(page), year(page), page.total_tracks && `${page.total_tracks} song${page.total_tracks === 1 ? "" : "s"}`].filter(Boolean).join(" · ")),
+  };
+  return src;
+}
+const openAlbum = (a) => openPage({ type: "album", uri: a.uri || `spotify:album:${a.id}`, id: idOf(a), name: a.name, images: a.images, artists: a.artists || [], release_date: a.release_date, album_type: a.album_type, total_tracks: a.total_tracks });
+const openArtist = (a) => openPage({ type: "artist", uri: a.uri || `spotify:artist:${a.id}`, id: idOf(a), name: a.name, images: a.images });
+
+// Spotify stopped giving apps an artist's top songs, so the songs here come from a search for the artist.
+async function showArtist(page, { scroll = 0 } = {}) {
+  const src = {
+    key: page.uri, empty: "No albums",
+    get: (offset) => api(`/artists/${page.id}/albums`, { query: { include_groups: "album,single", limit: 10, offset } }),
+    pick: (x) => x,
+    row: (a) => albumRow(a),
+    head: () => {
+      if (page.images?.length) pageInfo(page.images, "Artist");
+      if (page.songs?.length) {
+        $("list").append(sectionTitle("Songs"));
+        appendTracks(page.songs, (t) => { const i = page.songs.indexOf(t); play({ uris: page.songs.slice(i).map((x) => x.uri) }); });
+      }
+      $("list").append(sectionTitle("Albums and singles"));
+    },
+  };
+  const saved = lists.get(page.uri);
+  if (saved?.artist) Object.assign(page, saved.artist);
+  if (!page.songs) {
+    const tok = ++viewTok;
+    clearList();
+    setFoot("Loading…");
+    const [songs, full] = await Promise.all([
+      api("/search", { query: { q: `artist:"${String(page.name).replace(/"/g, "")}"`, type: "track", limit: 10 } }).catch(() => null),
+      page.images ? null : api(`/artists/${page.id}`).catch(() => null),
+    ]);
+    page.songs = songs ? (songs.tracks?.items || []).filter((t) => t?.artists?.some((a) => a.id === page.id)) : null;
+    if (full) page.images = full.images || [];
+    if (tok !== viewTok) return;
+  }
+  const done = showList(src, { scroll });
+  if (page.songs && view.pg) view.pg.artist = { songs: page.songs, images: page.images };
+  return done;
+}
+
+function mediaRow(images, title, sub, round) {
+  const row = el("div", "row" + (round ? " round" : ""));
+  const art = bestImage(images, 64);
+  const img = el(art ? "img" : "div");
+  if (art) { img.src = art; img.loading = "lazy"; img.alt = ""; } else img.className = "ph";
+  const txt = el("div", "txt");
+  txt.append(el("div", "name", title), el("div", "by", sub));
+  row.append(img, txt);
+  return row;
+}
+function linkMenu(ev, item) {
+  const url = `https://open.spotify.com/${item.type}/${idOf(item)}`;
+  showMenu(ev, item.name, [
+    { label: "Play", run: () => play({ context_uri: item.uri }) },
+    { label: "Open in Spotify", run: () => invoke("open_spotify_link", { url }).catch((e) => toast(String(e))) },
+    { label: "Copy link", run: () => copyText(url, "Link copied") },
+  ]);
+}
+function albumRow(a, query) {
+  const onArtist = view.tab === "page" && view.page.type === "artist";
+  const row = mediaRow(a.images, a.name, [onArtist ? "" : artistsOf(a), albumKind(a), year(a)].filter(Boolean).join(" · "));
+  row.addEventListener("click", () => { if (query) remember(query); openAlbum(a); });
+  row.addEventListener("contextmenu", (e) => linkMenu(e, { ...a, type: "album" }));
+  return row;
+}
+function artistRow(a, query) {
+  const row = mediaRow(a.images, a.name, "Artist", true);
+  row.addEventListener("click", () => { if (query) remember(query); openArtist({ ...a, images: a.images || [] }); });
+  row.addEventListener("contextmenu", (e) => linkMenu(e, { ...a, type: "artist" }));
+  return row;
+}
+
+// ---------- remove from a playlist ----------
+async function removeFromPlaylist(pl, pg, tracks) {
+  if (!tracks.length) return;
+  if (!hasScope("playlist-modify-private")) return needsRelogin("change playlists");
+  await pg.moving; // let a move that's still being saved finish, so positions match
+  const uris = new Set(tracks.map((t) => t.uri)), list = [...uris];
+  try { for (let i = 0; i < list.length; i += 100) await api(`/playlists/${pl.id}/items`, { method: "DELETE", body: { items: list.slice(i, i + 100).map((uri) => ({ uri })) } }); }
+  catch (e) {
+    if (list.length > 100) { dropList(pl.uri); if (view.pg === pg) showList(playlistSrc(view.page)); }
+    return e.status === 403 ? toast(`Spotify won't let you change ${pl.name}`) : toast(e.message);
+  }
+  // Spotify takes out every copy of a song
+  const gone = pg.items.filter((t) => uris.has(t.uri)).map((t) => ({ uri: t.uri, pos: t.pos })).sort((a, b) => a.pos - b.pos);
+  if (pg.next) dropList(pl.uri); // copies further down may be gone too, so load it fresh next time
+  pg.items = pg.items.filter((t) => !uris.has(t.uri));
+  for (const t of pg.items) t.pos -= gone.filter((g) => g.pos < t.pos).length;
+  pg.offset -= gone.length;
+  pg.total -= gone.length;
+  pg.shown = Math.min(pg.shown, pg.items.length);
+  for (const u of uris) sel.delete(u);
+  redraw(pg);
+  renderSel();
+  const what = tracks.length > 1 ? `${tracks.length} songs` : `"${tracks[0].name}"`;
+  toast(`Removed ${what} from ${pl.name}${gone.length > tracks.length ? ` (${gone.length} copies)` : ""}`, { label: "Undo", run: async () => {
+    try {
+      // neighbours go back together in one request
+      for (let i = 0; i < gone.length;) {
+        let n = 1;
+        while (n < 100 && gone[i + n]?.pos === gone[i].pos + n) n++;
+        await api(`/playlists/${pl.id}/items`, { method: "POST", body: { uris: gone.slice(i, i + n).map((g) => g.uri), position: gone[i].pos } });
+        i += n;
+      }
+      toast("Put back");
+    } catch (e) { toast(`Couldn't put it back: ${e.message}`); }
+    dropList(pl.uri);
+    if (view.tab === "page" && view.page.uri === pl.uri) showList(playlistSrc(view.page), { filter: $("filterInput").value, scroll: $("list").scrollTop });
+  } });
+}
+function redraw(pg) {
+  if (view.pg !== pg) return;
+  const top = $("list").scrollTop;
+  if ($("filterInput").value.trim()) renderFiltered();
+  else { viewTok++; clearList(); renderRows(0, Math.max(pg.shown, 1)); }
+  $("list").scrollTo({ top, behavior: "instant" });
+}
+
+// ---------- select several songs ----------
+// Ctrl+click (or right-click > Select) picks songs; Shift+click picks everything in between.
+// The choice survives searching and changing pages, so songs from different places can go in one playlist together.
+const sel = new Map(); // uri -> song
+let selFrom = null;
+function renderSel() {
+  $("selBar").hidden = !sel.size;
+  $("selCount").textContent = `${sel.size} selected`;
+  const here = view.tab === "page" && isMine(view.src?.playlist) ? (view.pg?.items || []) : [];
+  $("btnSelRemove").hidden = !here.some((t) => sel.has(t.uri));
+  for (const r of document.querySelectorAll("#list .row[data-uri]")) r.classList.toggle("picked", sel.has(r.dataset.uri));
+}
+function clearSel() { sel.clear(); selFrom = null; renderSel(); }
+function pick(track, range) {
+  const a = range && selFrom ? view.tracks.findIndex((t) => t.uri === selFrom) : -1;
+  const b = view.tracks.findIndex((t) => t.uri === track.uri);
+  if (a >= 0 && b >= 0) for (const t of view.tracks.slice(Math.min(a, b), Math.max(a, b) + 1)) sel.set(t.uri, t);
+  else if (sel.has(track.uri)) sel.delete(track.uri);
+  else sel.set(track.uri, track);
+  selFrom = track.uri;
+  renderSel();
+}
+
+// ---------- edit playlists: rename, move songs ----------
+function playlistMenu(ev, pl) {
+  const url = `https://open.spotify.com/playlist/${idOf(pl)}`;
+  showMenu(ev, pl.name, [
+    { label: "Play", run: () => play({ context_uri: pl.uri }) },
+    ...(me?.id && pl.owner?.id === me.id ? [{ label: "Rename", run: () => renamePlaylist(pl) }] : []),
+    { label: "Open in Spotify", run: () => invoke("open_spotify_link", { url }).catch((e) => toast(String(e))) },
+    { label: "Copy link", run: () => copyText(url, "Link copied") },
+  ]);
+}
+function renamePlaylist(pl) {
+  if (!hasScope("playlist-modify-private")) return needsRelogin("change playlists");
+  if (view.page?.uri !== pl.uri) openPlaylist(pl);
+  const page = view.page, box = $("titleInput");
+  $("listTitle").hidden = true;
+  box.hidden = false;
+  box.value = page.name;
+  box.focus();
+  box.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    box.onkeydown = box.onblur = null;
+    box.hidden = true;
+    $("listTitle").hidden = false;
+    const name = box.value.trim(), old = page.name;
+    if (!save || !name || name === old) return;
+    const show = (n) => { page.name = n; if (view.page === page) $("listTitle").textContent = $("listTitle").title = n; };
+    show(name);
+    try {
+      await api(`/playlists/${pl.id}`, { method: "PUT", body: { name } });
+      for (const p of [...(lists.get("playlists")?.items || []), ...(myPlaylists || []), ...(homeData.pls?.data || [])]) if (p.uri === pl.uri) p.name = name;
+      saveHome();
+      toast(`Renamed to ${name}`);
+    } catch (e) { show(old); toast(e.message); }
+  };
+  box.onkeydown = (e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); };
+  box.onblur = () => finish(true);
+}
+
+// Move the song at `from` so it sits before the one at `to` (to = length puts it last)
+async function moveSong(pl, pg, from, to) {
+  const items = pg.items, t = items[from];
+  if (!t || to === from || to === from + 1) return;
+  const start = t.pos, before = to < items.length ? items[to].pos : items[items.length - 1].pos + 1;
+  // positions count songs the list doesn't show (local files, podcasts) too
+  for (const x of items) {
+    if (x === t) continue;
+    if (x.pos > start && x.pos < before) x.pos--;
+    else if (x.pos >= before && x.pos < start) x.pos++;
+  }
+  t.pos = before > start ? before - 1 : before;
+  items.splice(from, 1);
+  items.splice(to > from ? to - 1 : to, 0, t);
+  redraw(pg);
+  // one move at a time, or Spotify would count positions from the wrong order
+  pg.moving = (pg.moving || Promise.resolve()).then(async () => {
+    if (pg.broken) return;
+    try { await api(`/playlists/${pl.id}/items`, { method: "PUT", body: { range_start: start, insert_before: before, range_length: 1 } }); }
+    catch (e) {
+      pg.broken = true;
+      toast(`Couldn't move it: ${e.message}`);
+      dropList(pl.uri);
+      if (view.pg === pg) showList(playlistSrc(view.page));
+    }
+  });
+}
+// Drag a song up or down in your own playlist
+function bindDrag() {
+  const list = $("list");
+  list.addEventListener("dragstart", (e) => e.preventDefault());
+  list.addEventListener("pointerdown", (e) => {
+    const row = e.target.closest(".row[data-uri]"), pl = view.src?.playlist, pg = view.pg;
+    if (!row || e.button !== 0 || e.pointerType === "touch" || e.ctrlKey || e.shiftKey || sel.size || !isMine(pl) || $("filterInput").value.trim()) return;
+    const rows = [...list.querySelectorAll(".row[data-uri]")], from = rows.indexOf(row), tok = viewTok;
+    const line = el("div", "drop-line");
+    let y = e.clientY, dragging = false, to = from, timer = null;
+    const place = () => {
+      if (tok !== viewTok) return end();
+      const box = list.getBoundingClientRect();
+      if (y < box.top + 36) list.scrollBy({ top: -14, behavior: "instant" });
+      if (y > box.bottom - 36) list.scrollBy({ top: 14, behavior: "instant" });
+      to = rows.findIndex((r) => { const b = r.getBoundingClientRect(); return y < b.top + b.height / 2; });
+      if (to < 0) to = rows.length;
+      const at = rows[Math.min(to, rows.length - 1)];
+      line.style.top = (to < rows.length ? at.offsetTop : at.offsetTop + at.offsetHeight) - 1 + "px";
+    };
+    const move = (ev) => {
+      y = ev.clientY;
+      if (!dragging && Math.abs(y - e.clientY) > 6) { dragging = true; row.classList.add("dragging"); list.append(line); timer = setInterval(place, 30); }
+      if (dragging) place();
+    };
+    const end = () => {
+      clearInterval(timer);
+      line.remove();
+      row.classList.remove("dragging");
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", end);
+      removeEventListener("keydown", esc, true);
+    };
+    const up = () => {
+      const ok = dragging && tok === viewTok;
+      if (dragging) {
+        // letting go would otherwise count as a click and play the song
+        const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+        addEventListener("click", stop, { capture: true, once: true });
+        setTimeout(() => removeEventListener("click", stop, true), 0);
+      }
+      end();
+      if (ok) moveSong(pl, pg, from, to);
+    };
+    const esc = (ev) => { if (ev.key === "Escape" && dragging) { ev.stopPropagation(); end(); } };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", end);
+    addEventListener("keydown", esc, true);
+  });
+}
+
+// ---------- when songs were last played ----------
+// Spotify only shares the last 50 plays, so the day each song was last played is noted on this PC (nothing else is).
+// Only used for Forgotten favorites, kept for half a year, and deleted on log out.
+const DAY = 86400000, today = () => Math.floor(Date.now() / DAY);
+let played = store.get("played", {}), playedTimer = null;
+function notePlayed(uri, at = Date.now()) {
+  const day = Math.floor(at / DAY);
+  if (!uri || !(day > (played[uri] || 0))) return;
+  played[uri] = day;
+  clearTimeout(playedTimer);
+  playedTimer = setTimeout(() => {
+    played = Object.fromEntries(Object.entries(played).filter(([, d]) => today() - d < 180).sort((a, b) => b[1] - a[1]).slice(0, 5000));
+    store.set("played", played);
+  }, 3000);
+}
+
+// ---------- home ----------
+// Each part of Home is saved with its own age, so opening the app shows it right away and asks Spotify for little.
+let homeData = store.get("home", {}); // name -> { at, data }
+const homeBusy = new Map(), homeFailed = {};
+for (const k of Object.keys(homeData)) if (Date.now() - homeData[k].at > DAY) delete homeData[k];
+function saveHome() { store.set("home", homeData); }
+function clearHome() {
+  homeData = {}; played = {};
+  clearTimeout(playedTimer);
+  homeBusy.clear();
+  for (const k of Object.keys(homeFailed)) delete homeFailed[k];
+  store.del("home"); store.del("played");
+}
+// The saved answer if it's young enough, else a new one. A failed try waits 10 minutes and keeps the old answer.
+function part(name, ttl, get) {
+  const old = homeData[name], who = auth;
+  if (old && Date.now() - old.at < ttl) return Promise.resolve(old.data);
+  if (homeBusy.has(name)) return homeBusy.get(name);
+  if (!who || Date.now() - (homeFailed[name] || 0) < 600000) return Promise.resolve(old?.data ?? null);
+  const p = get().then((data) => {
+    if (!auth) return null; // logged out meanwhile: keep nothing
+    homeData[name] = { at: Date.now(), data };
+    saveHome();
+    return data;
+  }).catch(() => { homeFailed[name] = Date.now(); return old?.data ?? null; }).finally(() => homeBusy.delete(name));
+  homeBusy.set(name, p);
+  return p;
+}
+const slimArt = (images) => { const url = bestImage(images, 200); return url ? [{ url, width: 300 }] : []; };
+const slimAlbum = (a) => a && { id: a.id, uri: a.uri, type: "album", name: a.name, images: slimArt(a.images), artists: (a.artists || []).map((x) => ({ id: x.id, name: x.name })), album_type: a.album_type, total_tracks: a.total_tracks, release_date: a.release_date };
+const slimTrack = (t) => ({ uri: t.uri, id: t.id, name: t.name, type: "track", duration_ms: t.duration_ms, artists: (t.artists || []).map((x) => ({ id: x.id, name: x.name })), album: slimAlbum(t.album) });
+const slimArtist = (a) => ({ id: a.id, uri: a.uri, type: "artist", name: a.name, images: slimArt(a.images) });
+const slimPlaylist = (p) => ({ id: p.id, uri: p.uri, type: "playlist", name: p.name, images: slimArt(p.images), owner: { id: p.owner?.id, display_name: p.owner?.display_name }, collaborative: !!p.collaborative });
+const isSong = (t) => t && t.type === "track" && !t.is_local;
+const canTop = () => hasScope("user-top-read");
+const mix = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const unique = (a) => [...new Map(a.map((t) => [t.uri, t])).values()];
+
+// the first page of a Library list, shared with the Library tab
+async function firstPage(src) {
+  let pg = lists.get(src.key);
+  if (!pg || Date.now() - pg.at > pg.ttl) pg = newList(src.key);
+  if (!pg.loaded) await fetchMore(pg, src);
+  return pg;
+}
+const getPlaylists = () => part("pls", 30 * 60000, async () => (await firstPage(playlistsSrc)).items.slice(0, 50).map(slimPlaylist));
+const RANGES = { short_term: "4 weeks", medium_term: "6 months", long_term: "1 year" };
+const getTop = (type, range) => part(`${type}:${range}`, 12 * 3600000, async () =>
+  ((await api(`/me/top/${type}`, { query: { time_range: range, limit: type === "tracks" ? 50 : 20 } }))?.items || []).filter(Boolean).map(type === "tracks" ? slimTrack : slimArtist));
+
+const getJump = () => part("jump", 10 * 60000, async () => {
+  const [j, pls] = [await api("/me/player/recently-played", { query: { limit: 50 } }), (await getPlaylists()) || []];
+  const out = new Map();
+  let asked = 0;
+  for (const p of j?.items || []) {
+    if (!isSong(p?.track)) continue;
+    notePlayed(p.track.uri, Date.parse(p.played_at));
+    if (out.size >= 8) continue;
+    const t = slimTrack(p.track), uri = p.context?.uri || "", type = p.context?.type;
+    if (type === "collection" || uri.endsWith(":collection")) out.set("liked", { type: "liked", uri: "liked", name: "Liked Songs", images: [] });
+    else if (type === "artist") {
+      const id = uri.split(":").pop(), a = t.artists.find((x) => x.id === id);
+      if (a) out.set(uri, { type: "artist", id, uri, name: a.name, images: homeData["artists:short_term"]?.data?.find((x) => x.id === id)?.images || [] });
+    } else if (type === "playlist") {
+      if (out.has(uri)) continue;
+      let pl = pls.find((x) => x.uri === uri);
+      // someone else's playlist: ask for its name and cover (at most 3 a time; Spotify's own mixes are refused)
+      if (!pl && asked < 3 && !(uri in (homeData.skip?.data || {}))) {
+        asked++;
+        try { pl = slimPlaylist(await api(`/playlists/${uri.split(":").pop()}`, { query: { fields: "id,uri,name,images,owner(id,display_name),collaborative" } })); }
+        catch (e) {
+          if (e.status !== 403 && e.status !== 404) throw e;
+          homeData.skip = { at: homeData.skip?.at || Date.now(), data: { ...homeData.skip?.data, [uri]: 1 } };
+        }
+      }
+      if (pl) out.set(uri, pl);
+    } else if (t.album?.id) out.set(t.album.uri, t.album);
+  }
+  return [...out.values()].slice(0, 8);
+});
+
+const getForgotten = () => part("forgotten", DAY, async () => {
+  const pg = await firstPage(likedSrc);
+  let from = pg.items;
+  if (pg.total > 50) {
+    // look somewhere in the older two thirds of Liked Songs, a different place each day
+    const lo = Math.floor(pg.total / 3), offset = Math.max(0, Math.min(pg.total - 50, lo + Math.floor(Math.random() * Math.max(1, pg.total - lo - 50))));
+    from = ((await api("/me/tracks", { query: { limit: 50, offset } }))?.items || []).filter((x) => x?.track).map((x) => ({ ...x.track, added_at: x.added_at }));
+  }
+  const often = new Set((canTop() ? (await getTop("tracks", "short_term")) || [] : []).map((t) => t.uri));
+  return mix(from.filter((t) => isSong(t) && !often.has(t.uri) && today() - (played[t.uri] || 0) > 45 && Date.now() - Date.parse(t.added_at || 0) > 30 * DAY)).slice(0, 12).map(slimTrack);
+});
+
+// New albums and singles from your top artists. One request per artist, so once a day.
+const NEW_FOR = 60;
+const getNew = () => part("new", DAY, async () => {
+  const artists = ((await getTop("artists", "short_term")) || []).slice(0, 10);
+  if (!artists.length) throw new Error("no artists yet");
+  const since = Date.now() - NEW_FOR * DAY, years = [...new Set([new Date(since).getFullYear(), new Date().getFullYear()])].join("-");
+  const out = [];
+  for (const a of artists) {
+    const j = await api("/search", { query: { q: `artist:"${a.name.replace(/"/g, "")}" year:${years}`, type: "album", limit: 10 } });
+    for (const al of j?.albums?.items || []) {
+      const day = Date.parse(al?.release_date || "");
+      if (al?.artists?.some((x) => x.id === a.id) && String(al.release_date).length === 10 && day >= since && day <= Date.now()) out.push(slimAlbum(al));
+    }
+    await sleep(300);
+  }
+  return unique(out).sort((a, b) => b.release_date.localeCompare(a.release_date)).slice(0, 15);
+});
+
+// A mix: about two thirds songs by one of your top artists (ones you like first), one third your other favorites.
+const getMix = (artist) => part(`mix:${artist.id}`, DAY, async () => {
+  const q = `artist:"${artist.name.replace(/"/g, "")}"`;
+  const found = [];
+  for (const offset of [0, 10]) found.push(...((await api("/search", { query: { q, type: "track", limit: 10, offset } }))?.tracks?.items || []));
+  const liked = await firstPage(likedSrc).then((pg) => pg.items).catch(() => []);
+  const mine = unique([...liked, ...((await getTop("tracks", "short_term")) || [])].filter(isSong).map(slimTrack));
+  const by = (t) => t.artists.some((a) => a.id === artist.id);
+  const theirs = mix(unique([...mine.filter(by), ...found.filter(isSong).map(slimTrack).filter(by)]).slice(0, 20));
+  const others = mix(mine.filter((t) => !by(t))).slice(0, Math.ceil(theirs.length / 2));
+  const out = [];
+  theirs.forEach((t, i) => { out.push(t); if (i % 2 && others.length) out.push(others.shift()); });
+  if (!out.length) throw new Error("nothing found");
+  return out;
+});
+
+function tile(images, title, sub, { round, stack, heart } = {}) {
+  const d = el("button", "tile" + (round ? " round" : "") + (stack ? " stack" : ""));
+  const art = bestImage(images, 200), box = el("div", "tile-art" + (heart ? " heart" : ""));
+  if (art) { const img = el("img"); img.src = art; img.loading = "lazy"; img.alt = ""; box.append(img); }
+  d.append(box, el("div", "name", title), el("div", "by", sub));
+  d.title = title;
+  return d;
+}
+const playFrom = (list, t) => play({ uris: list.slice(list.indexOf(t)).map((x) => x.uri) });
+function thingTile(x) {
+  if (x.type === "liked") { const d = tile([], x.name, "Playlist", { heart: true }); d.addEventListener("click", () => switchTab("liked")); return d; }
+  const d = tile(x.images, x.name, x.type === "artist" ? "Artist" : x.type === "album" ? artistsOf(x) || albumKind(x) : x.owner?.display_name || "Playlist", { round: x.type === "artist" });
+  d.addEventListener("click", () => (x.type === "artist" ? openArtist({ ...x, images: x.images?.length ? x.images : undefined }) : x.type === "album" ? openAlbum(x) : openPlaylist(x)));
+  d.addEventListener("contextmenu", (e) => (x.type === "playlist" ? playlistMenu(e, x) : linkMenu(e, x)));
+  return d;
+}
+function songTile(t, all) {
+  const d = tile(t.album?.images, t.name, artistsOf(t));
+  d.addEventListener("click", () => playFrom(all, t));
+  d.addEventListener("contextmenu", (e) => trackMenu(e, t));
+  return d;
+}
+function mixTile(a) {
+  const d = tile(a.images, `${a.name} mix`, "New every day", { stack: true });
+  d.addEventListener("click", () => openPage({ type: "mix", uri: `mix:${a.id}`, name: `${a.name} mix`, artist: a }));
+  return d;
+}
+// A row of covers that scrolls sideways; the arrows only show while the mouse is over it
+function shelf(tiles) {
+  const wrap = el("div", "shelf"), strip = el("div", "strip");
+  strip.append(...tiles);
+  const arrow = (dir) => {
+    const b = el("button", `shelf-go ${dir < 0 ? "left" : "right"}`, dir < 0 ? "‹" : "›");
+    b.title = dir < 0 ? "Back" : "More";
+    b.addEventListener("click", () => strip.scrollBy({ left: dir * strip.clientWidth * 0.8, behavior: "smooth" }));
+    return b;
+  };
+  const left = arrow(-1), right = arrow(1);
+  const update = () => { left.hidden = strip.scrollLeft < 4; right.hidden = strip.scrollLeft + strip.clientWidth > strip.scrollWidth - 4; };
+  strip.addEventListener("scroll", update, { passive: true });
+  wrap.addEventListener("pointerenter", update);
+  left.hidden = true;
+  wrap.append(strip, left, right);
+  return wrap;
+}
+
+const HOME_ROWS = [
+  { id: "jump", title: "Jump back in", more: ["Recent", () => switchTab("recent")], data: () => homeData.jump?.data, draw: (d) => d.map(thingTile) },
+  { id: "mixes", title: "Your mixes", data: () => homeData["artists:short_term"]?.data?.slice(0, 6), draw: (d) => d.map(mixTile) },
+  { id: "repeat", title: "On repeat", more: ["See all", () => openPage({ type: "top", uri: "top", name: "On repeat", range: "short_term" })], data: () => homeData["tracks:short_term"]?.data?.slice(0, 12), draw: (d) => d.map((t) => songTile(t, d)) },
+  { id: "pls", title: "Your playlists", more: ["See all", () => switchTab("playlists")], data: () => homeData.pls?.data?.slice(0, 12), draw: (d) => d.map(thingTile) },
+  { id: "forgotten", title: "Forgotten favorites", data: () => homeData.forgotten?.data, draw: (d) => d.map((t) => songTile(t, d)) },
+  { id: "new", title: "New from your artists", data: () => homeData.new?.data, draw: (d) => d.map(thingTile) },
+];
+async function showHome({ scroll = 0 } = {}) {
+  const tok = ++viewTok, drawn = {}, boxes = {};
+  clearList();
+  for (const r of HOME_ROWS) { boxes[r.id] = el("section", "home-row"); $("list").append(boxes[r.id]); }
+  if (!canTop()) {
+    const card = el("div", "home-card"), b = el("button", "pill", "Log in again");
+    b.addEventListener("click", () => { logout(); login(); });
+    card.append(el("div", null, "Log in once more to add your mixes, top songs and new music here."), b);
+    boxes.mixes.append(card);
+  }
+  let left = 5;
+  const paint = () => {
+    if (tok !== viewTok) return;
+    let any = false;
+    for (const r of HOME_ROWS) {
+      const d = r.data();
+      any ||= !!d?.length;
+      const sig = JSON.stringify((d || []).map((x) => [x.uri, x.name]));
+      if (!d?.length || drawn[r.id] === sig) continue; // unchanged rows stay put
+      drawn[r.id] = sig;
+      boxes[r.id].replaceChildren(sectionTitle(r.title, r.more?.[0], r.more?.[1]), shelf(r.draw(d)));
+    }
+    const wait = rateLimitedUntil - Date.now();
+    setFoot(any ? "" : left > 0 ? "Loading…" : wait > 0 ? rateLimitError().message : "Play some music and this page fills up");
+  };
+  paint();
+  if (scroll) $("list").scrollTo({ top: scroll, behavior: "instant" });
+  const top = canTop() ? [() => getTop("artists", "short_term"), () => getTop("tracks", "short_term")] : [];
+  left = top.length + 3;
+  const one = (f) => f().catch(() => {}).then(() => { left--; paint(); });
+  await Promise.all([...top, getPlaylists].map(one));
+  await one(getJump);
+  await one(getForgotten);
+  if (canTop() && tok === viewTok && !isHidden()) { await getNew(); paint(); }
+}
+
+async function showMix(page, { scroll = 0 } = {}) {
+  const tok = ++viewTok;
+  clearList();
+  setFoot("Making your mix…");
+  const songs = await getMix(page.artist);
+  if (tok !== viewTok) return;
+  if (!songs) { setFoot("Couldn't make this mix right now. Try again in a few minutes"); return; }
+  page.play = () => play({ uris: songs.map((t) => t.uri) });
+  setFoot("");
+  pageInfo(page.artist.images, `Songs by ${page.artist.name} with some of your other favorites`);
+  appendTracks(songs, (t) => playFrom(songs, t));
+  if (scroll) $("list").scrollTo({ top: scroll, behavior: "instant" });
+}
+async function showTop(page, { scroll = 0 } = {}) {
+  const tok = ++viewTok;
+  clearList();
+  const seg = el("div", "seg small range");
+  for (const [v, label] of Object.entries(RANGES)) {
+    const b = el("button", v === page.range ? "active" : null, label);
+    b.addEventListener("click", () => { page.range = v; showTop(page); });
+    seg.append(b);
+  }
+  $("list").append(seg);
+  if (!canTop()) { setFoot("Log in again to see your top songs"); needsRelogin("see your top songs"); return; }
+  setFoot("Loading…");
+  const [artists, songs] = await Promise.all([getTop("artists", page.range), getTop("tracks", page.range)]);
+  if (tok !== viewTok) return;
+  page.play = songs?.length ? () => play({ uris: songs.map((t) => t.uri) }) : null;
+  setFoot(songs?.length || artists?.length ? "" : songs ? "Nothing here yet" : "Couldn't load this right now. Try again in a few minutes");
+  if (artists?.length) $("list").append(sectionTitle("Top artists"), shelf(artists.map(thingTile)));
+  if (songs?.length) { $("list").append(sectionTitle("Top songs")); appendTracks(songs, (t) => playFrom(songs, t)); }
+  if (scroll) $("list").scrollTo({ top: scroll, behavior: "instant" });
+}
+
+// ---------- tabs ----------
+// Three tabs. Library holds four lists; Queue, Party and Recently played open over whichever tab you were on.
+const LIB = ["playlists", "liked", "albums", "artists"];
+const OVER = { queue: "Queue", party: "Party", recent: "Recently played" };
+let lastLib = LIB.includes(store.get("lib", "")) ? store.get("lib") : "playlists";
+const navOf = (tab) => (tab === "home" || tab === "search" ? tab : LIB.includes(tab) ? "library" : null);
+function renderNav() {
+  const nav = navOf(view.tab === "page" ? view.home : view.tab), all = [...document.querySelectorAll(".tab")];
+  all.forEach((b, i) => { b.classList.toggle("active", b.dataset.tab === nav); if (b.dataset.tab === nav) $("tabs").style.setProperty("--n", i); });
+  $("tabs").classList.toggle("none", !nav);
+  $("btnQueue").classList.toggle("on", view.tab === "queue");
+}
+
+function switchTab(tab, opts = {}) {
+  if (tab === "page") tab = view.home;
+  if (tab === "library") tab = lastLib;
+  // where Back goes from Queue, Party and Recently played
+  if (OVER[tab] && !OVER[view.tab] && !(view.tab === "page" && OVER[view.home])) view.prev = view.tab === "page" ? view.home : view.tab;
+  if (LIB.includes(tab)) { lastLib = tab; store.set("lib", tab); }
+  viewTok++;
+  view.tab = view.home = tab;
+  view.stack = [];
+  view.page = view.src = view.pg = null;
+  renderNav();
   $("searchBox").hidden = tab !== "search";
-  $("listHeader").hidden = true;
+  $("filterBox").hidden = true;
+  $("libKinds").hidden = !LIB.includes(tab);
+  for (const b of $("libKinds").querySelectorAll("button")) b.classList.toggle("active", b.dataset.v === tab);
+  showHeader(OVER[tab]);
+  renderSel();
   if (!auth) { clearList(); setFoot("Log in from Settings to get started"); return; }
-  if (tab === "search") runSearch();
-  if (tab === "liked") loadLiked();
-  if (tab === "playlists") loadPlaylists();
-  if (tab === "recent") loadRecent();
+  if (tab === "home") showHome(opts);
+  if (tab === "search") runSearch(opts);
+  if (TAB_LISTS[tab]) showList(TAB_LISTS[tab], opts);
   if (tab === "queue") loadQueue();
   if (tab === "party") { clearList(); renderParty(); }
+}
+function showHeader(title, { playable = false, menu = false } = {}) {
+  $("titleInput").onblur?.(); // finish a rename that was still open
+  $("listHeader").hidden = !title;
+  $("listTitle").textContent = $("listTitle").title = title || "";
+  $("btnPlayAll").hidden = !playable;
+  $("btnPageMenu").hidden = !menu;
 }
 
 // ---------- settings / account ----------
@@ -2874,7 +3719,6 @@ function bindUI() {
 
   $("btnPlay").addEventListener("click", togglePlay);
   $("btnLyrics").addEventListener("click", toggleLyrics);
-  $("btnShare").addEventListener("click", shareCurrent);
   $("btnDiag").addEventListener("click", runDiagnostics);
   $("btnSpkScan").addEventListener("click", scanSpeakers);
   renderSpeakers();
@@ -2890,7 +3734,6 @@ function bindUI() {
   $("btnRepeat").addEventListener("click", cycleRepeat);
   $("btnMini").addEventListener("click", toggleMini);
   $("btnMute").addEventListener("click", toggleMute);
-  $("btnJam").addEventListener("click", () => switchTab("party"));
   $("btnJoinJam").addEventListener("click", () => { if (!$("btnJoinJam").onclick) joinJam(); });
   $("btnCloseJam").addEventListener("click", () => { closeJamModal(); finishJam(); });
   $("jamModal").addEventListener("click", (e) => { if (e.target.id === "jamModal") { closeJamModal(); finishJam(); } });
@@ -2898,7 +3741,6 @@ function bindUI() {
   $("jamLink").addEventListener("input", () => { if (jamShown) jamValue = $("jamLink").value; $("btnShowJam").hidden = !jamValue; });
   $("btnShowJam").addEventListener("click", (e) => { e.preventDefault(); jamShown = !jamShown; renderJamLink(); });
   $("btnLike").addEventListener("click", () => toggleLike());
-  $("btnAdd").addEventListener("click", (e) => { e.stopPropagation(); openAddMenu(); });
   // keep the queue fresh while it's on screen
   setInterval(() => { if (!isHidden() && (view.tab === "queue" || view.tab === "party")) refreshQueueSoon(0); }, 30000);
   $("addMenu").addEventListener("click", (e) => e.stopPropagation());
@@ -2914,14 +3756,49 @@ function bindUI() {
   bindSeek();
   bindVolume();
 
-  for (const b of document.querySelectorAll(".tab")) b.addEventListener("click", () => switchTab(b.dataset.tab));
+  // pressing where you already are loads it fresh (but not on a double-click)
+  const go = (tab) => {
+    const pg = view.tab === tab ? lists.get(tab) : null;
+    switchTab(tab, { force: !!pg?.loaded && Date.now() - pg.at > 3000 });
+  };
+  for (const b of document.querySelectorAll(".tab")) b.addEventListener("click", () => go(b.dataset.tab === "library" ? lastLib : b.dataset.tab));
+  for (const b of $("libKinds").querySelectorAll("button")) b.addEventListener("click", () => go(b.dataset.v));
+  bindDrag();
+  $("btnSelAdd").addEventListener("click", (e) => { e.stopPropagation(); openAddMenu([...sel.values()]); });
+  $("btnSelRemove").addEventListener("click", () => {
+    const pl = view.src?.playlist, pg = view.pg;
+    if (isMine(pl) && pg) removeFromPlaylist(pl, pg, unique(pg.items.filter((t) => sel.has(t.uri))));
+  });
+  $("btnSelClear").addEventListener("click", clearSel);
+  $("btnQueue").addEventListener("click", () => switchTab(view.tab === "queue" ? view.prev : "queue"));
+  $("btnMore").addEventListener("click", (e) => {
+    const t = player.item;
+    showMenu(e, "", [
+      ...(t ? [{ label: "Add to playlist…", run: () => openAddMenu() }, { label: "Copy song link", run: shareCurrent }, ...(mini || vizFull ? [] : goToItems(t))] : []),
+      { label: "Party (Jams)", run: () => switchTab("party") },
+    ]);
+  });
+  $("btnPageMenu").addEventListener("click", (e) => view.page && playlistMenu(e, view.page));
+  let filterTimer;
+  $("filterInput").addEventListener("input", () => { clearTimeout(filterTimer); filterTimer = setTimeout(renderFiltered, 120); });
+  $("filterInput").addEventListener("keydown", (e) => { if (e.key === "Escape") { $("filterInput").value = ""; renderFiltered(); } });
+  // the song's name and artist open their pages (the mini player and full screen have no list to show them in)
+  const canBrowse = () => auth && player.item && !mini && !vizFull;
+  $("trackTitle").addEventListener("click", () => { if (canBrowse() && player.item.album?.id) openAlbum(player.item.album); });
+  $("trackArtist").addEventListener("click", (e) => {
+    if (!canBrowse()) return;
+    const who = (player.item.artists || []).filter((a) => a.id);
+    if (who.length === 1) openArtist(who[0]);
+    else if (who.length) showMenu(e, "", who.map((a) => ({ label: a.name, run: () => openArtist(a) })));
+  });
   $("searchInput").addEventListener("input", (e) => {
     view.query = e.target.value;
+    setSearchKind("all");
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => runSearch(), 350);
+    searchTimer = setTimeout(() => { if (view.tab === "search") runSearch(); }, 350);
   });
-  $("btnBack").addEventListener("click", () => switchTab("playlists"));
-  $("btnPlayAll").addEventListener("click", () => view.playlist && play({ context_uri: view.playlist.uri }));
+  $("btnBack").addEventListener("click", goBack);
+  $("btnPlayAll").addEventListener("click", () => { if (view.page) view.page.play ? view.page.play() : play({ context_uri: view.page.uri }); });
 
   document.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT") return;
@@ -2943,7 +3820,6 @@ addEventListener("vizgl-lost", () => applyAppearance()); // GPU reset: swap to t
 // startup: apply the Spotify-window setting
 invoke("set_hide_spotify", { on: settings.hideSpotify }).catch(() => {});
 delete settings.closeToTray; // the tray is gone
-addEventListener("resize", moveTabIndicator);
 // startup animation
 if (settings.splash && !document.hidden) Splash.play();
 bindUI();
@@ -2953,7 +3829,6 @@ applyAppearance();
 renderAccount();
 renderPlayer();
 tickProgress();
-requestAnimationFrame(moveTabIndicator);
 invoke("app_version").then((v) => {
   $("appVersion").textContent = "v" + v;
   const seen = store.get("lastSeenVersion", null);
@@ -2969,5 +3844,5 @@ initAuth().then(() => {
   renderAccount();
   if (auth && Date.now() < rateLimitedUntil) toast(rateLimitError().message);
   if (auth) onLoggedIn();
-  else { switchTab("search"); $("settings").classList.add("open"); }
+  else { switchTab("home"); $("settings").classList.add("open"); }
 });

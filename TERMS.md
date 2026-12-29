@@ -19,8 +19,8 @@ Sonquell is a free, personal app made by MD. It is not made by, affiliated with,
 ## Privacy policy
 
 Your use of Sonquell, and any information it handles, is covered by this privacy policy.
-**What Sonquell uses.** When you log in, Spotify shares your profile name and picture, what you're playing, your playlists, liked songs, recently played songs and queue, only so Sonquell can show them to you and control playback.
-**Where it's kept.** Everything stays on your PC. Sonquell has no servers and never sends your information to MD or anyone else. Your Spotify login is stored encrypted by Windows. Recent searches stay on your PC, and songs you played from search are cleared after a day.
+**What Sonquell uses.** When you log in, Spotify shares your profile name and picture, what you're playing, your playlists, liked songs, saved albums, followed artists, top songs and artists, recently played songs and queue, only so Sonquell can show them to you and control playback.
+**Where it's kept.** Everything stays on your PC. Sonquell has no servers and never sends your information to MD or anyone else. Your Spotify login is stored encrypted by Windows. Recent searches stay on your PC, and songs you played from search are cleared after a day. What Home shows (your top songs and artists, playlists and recent plays) is saved for up to a day. For Forgotten favorites, Sonquell notes which day a song was last played and keeps that for up to six months.
 **Who Sonquell talks to.**
 
 Spotify, to show your music and control playback.
