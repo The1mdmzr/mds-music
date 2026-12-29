@@ -39,6 +39,10 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.9.2": [
+    "New: a Close Spotify button floats on top while Spotify is open to add a song or join a Jam. It puts Spotify away and brings Sonquell back, and the music keeps playing",
+    "Spotify no longer disappears after 30 seconds while you're still adding a song",
+  ],
   "0.9.1": [
     "Fixed: in a short window the cover could grow over the title bar buttons and push the text below out of its panel",
     "Fixed: closing the queue brings you back to the playlist, album or artist you had open",
@@ -867,7 +871,7 @@ async function openJamInSpotify(link, name = "") {
   try {
     const id = await invoke("resolve_jam", { url: link });
     await invoke("open_spotify_link", { url: `spotify:socialsession:${id}` });
-    setTimeout(() => invoke("show_spotify").catch(() => {}), 1200);
+    bringSpotify();
   } catch (e) { toast(String(e)); finishJam(); return false; }
   name ||= party.history.find((h) => h.link === link)?.name || "";
   party.history = [{ link, name, at: Date.now() }, ...party.history.filter((h) => h.link !== link)].slice(0, 5);
@@ -891,6 +895,7 @@ function finishJam() {
   clearTimeout(rehideTimer);
   party.hosting = false;
   $("btnJoinJam").onclick = null;
+  hideCloser();
   if (settings.hideSpotify) invoke("set_hide_spotify", { on: true }).catch(() => {});
   pollSoon(800);
 }
@@ -2105,6 +2110,33 @@ async function addToQueue(track) {
   toast(`Spotify didn't queue "${track.name}". In a friend's Jam?`, { label: "Yes, add it", run: () => { setJamGuest(true); queueInSpotify(track); } });
 }
 
+// While Spotify is open for you to do something in it, a small "Close Spotify" button floats on top of it.
+let spotifyFront = null, frontTok = 0;
+function bringSpotify() {
+  const tok = ++frontTok;
+  clearTimeout(spotifyFront);
+  spotifyFront = setTimeout(async () => {
+    await invoke("show_spotify").catch(() => {});
+    if (tok === frontTok) invoke("show_closer").catch(() => {}); // unless it was closed meanwhile
+  }, 1200);
+}
+function hideCloser() { frontTok++; clearTimeout(spotifyFront); invoke("hide_closer").catch(() => {}); }
+// Hidden if that setting is on, otherwise minimized. Either way the music keeps playing.
+function putSpotifyAway() {
+  hideCloser();
+  invoke(...(settings.hideSpotify ? ["set_hide_spotify", { on: true }] : ["minimize_spotify"])).catch(() => {});
+}
+function closeSpotify() {
+  clearTimeout(handoff?.timer); handoff = null;
+  clearTimeout(rehideTimer);
+  closeJamModal();
+  $("btnJoinJam").onclick = null;
+  putSpotifyAway();
+  invoke("focus_main").catch(() => {});
+  pollSoon(800);
+  if (view.tab === "queue" || view.tab === "party") refreshQueueSoon(600);
+}
+
 async function queueInSpotify(track) {
   // Spotify only lets its own app add songs to a Jam you joined (and needs Premium otherwise), so hand off
   // to Spotify for this one song, then come straight back the moment it's in the queue.
@@ -2112,14 +2144,15 @@ async function queueInSpotify(track) {
   await invoke("set_hide_spotify", { on: false }).catch(() => {});
   try {
     await invoke("open_spotify_link", { url: track.uri });
-    setTimeout(() => invoke("show_spotify").catch(() => {}), 1200);
+    bringSpotify();
   } catch (e) { return toast(String(e)); }
-  toast(`In Spotify: click ⋯ next to "${track.name}", then Add to queue. Sonquell comes back once it's added`);
+  toast(`In Spotify: click ⋯ next to "${track.name}", then Add to queue. Press Close Spotify when you're done`, { label: "Close Spotify", run: closeSpotify });
   watchHandoff(track);
 }
 
 // Checks the queue every 3 s. When the song shows up: hide Spotify, bring Sonquell back, say so.
-// If it never shows (or the queue can't be read), Spotify is hidden again after 30 s.
+// In a friend's Jam the song often doesn't show in the queue Spotify reports, so it stops looking after
+// 30 s and leaves the Close Spotify button up. After 2 minutes it tidies up by itself.
 let handoff = null;
 function watchHandoff(track) {
   clearTimeout(handoff?.timer);
@@ -2129,7 +2162,7 @@ function watchHandoff(track) {
   const before = queueData && !queueData.error ? count(queueData) : 0;
   const done = (added) => {
     clearTimeout(handoff?.timer); handoff = null;
-    if (settings.hideSpotify) invoke("set_hide_spotify", { on: true }).catch(() => {});
+    if (added || settings.hideSpotify) putSpotifyAway(); else hideCloser();
     if (added) {
       invoke("focus_main").catch(() => {});
       toast(`Added "${track.name}" to the queue`);
@@ -2137,11 +2170,12 @@ function watchHandoff(track) {
     }
   };
   const check = async () => {
+    const mine = handoff;
     const q = await fetchQueue();
+    if (handoff !== mine) return; // closed, or another song was started, while asking
     if (q && !q.error && count(q) > before) return done(true);
     if (q?.error || Date.now() - started > 27000) {
-      // can't tell (or gave up watching): put Spotify away a bit later, like before
-      handoff = { timer: setTimeout(() => done(false), Math.max(0, 30000 - (Date.now() - started))) };
+      handoff = { timer: setTimeout(() => done(false), Math.max(0, 120000 - (Date.now() - started))) };
       return;
     }
     handoff = { timer: setTimeout(check, 3000) };
@@ -3827,6 +3861,7 @@ function bindUI() {
   // Windows and the page both report focus; only react when it actually changes
   const setFocused = (on) => { if (appFocused === on) return; appFocused = on; applyAppearance(); if (on) wakePoll(); };
   listen("app-focus", (e) => setFocused(!!e.payload));
+  listen("close-spotify", closeSpotify);
   listen("app-minimized", (e) => { minimized = !!e.payload; applyAppearance(); if (!minimized) wakePoll(); });
   addEventListener("focus", () => setFocused(true));
   addEventListener("blur", () => setFocused(false));

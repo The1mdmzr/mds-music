@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
+  button {
+    position: absolute; inset: 6px; display: flex; align-items: center; justify-content: center; gap: 10px;
+    border: 1px solid rgba(255,255,255,.22); border-radius: 14px; background: #3b2a63; color: #fff;
+    font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; transition: background .15s;
+  }
+  button:hover { background: #523b87; }
+  button:active { background: #30224f; }
+  svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; fill: none; }
+</style>
+</head>
+<body>
+<button id="b" title="Puts Spotify away. The music keeps playing"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>Close Spotify</button>
+<script>
+document.getElementById("b").addEventListener("click", () => window.__TAURI__.core.invoke("closer_clicked"));
+document.addEventListener("contextmenu", (e) => e.preventDefault());
+</script>
+</body>
+</html>

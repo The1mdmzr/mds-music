@@ -159,6 +159,59 @@ fn show_popup(app: AppHandle, json: String) -> Result<(), String> {
     Ok(())
 }
 
+static CLOSER_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Small "Close Spotify" button that floats on top while Spotify is open to add a song or join a Jam.
+#[tauri::command(async)]
+fn show_closer(app: AppHandle) -> Result<(), String> {
+    hide_closer(app.clone());
+    let (w, h) = (190.0, 60.0);
+    let mon = app.primary_monitor().ok().flatten().ok_or("no monitor")?;
+    let scale = mon.scale_factor();
+    let (mx, my) = (mon.position().x as f64 / scale, mon.position().y as f64 / scale);
+    let (mw, mh) = (mon.size().width as f64 / scale, mon.size().height as f64 / scale);
+    let label = format!("closer{}", CLOSER_COUNT.fetch_add(1, Ordering::Relaxed));
+    // bottom right, above the taskbar and Spotify's own play bar
+    let win = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("closer.html".into()))
+        .title("Close Spotify")
+        .inner_size(w, h)
+        .position(mx + mw - w - 24.0, my + mh - h - 160.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    show_no_activate(&win);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn hide_closer(app: AppHandle) {
+    for (label, w) in app.webview_windows() {
+        if label.starts_with("closer") {
+            let _ = w.close();
+        }
+    }
+}
+
+/// The floating button was pressed: the main page does the rest.
+#[tauri::command]
+fn closer_clicked(app: AppHandle) {
+    let _ = app.emit_to("main", "close-spotify", ());
+}
+
+/// Minimizes Spotify's window; the music keeps playing.
+#[tauri::command]
+fn minimize_spotify() {
+    #[cfg(windows)]
+    spotify_window::minimize();
+}
+
 #[cfg(windows)]
 fn show_no_activate(w: &tauri::WebviewWindow) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
@@ -662,7 +715,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, secure::secure_save, secure::secure_load, secure::secure_delete, fullscreen_app_running, quit_app, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, spotify_wait, focus_main, set_close_grace, spotify_titles, sonos::sonos_position, sonos::sonos_rooms, speakers::speakers_scan, speakers::speaker_command])
+        .invoke_handler(tauri::generate_handler![spotify_login, open_spotify, set_visualizer, secure::secure_save, secure::secure_load, secure::secure_delete, fullscreen_app_running, quit_app, set_overlay, overlay_track, overlay_style, overlay_active, show_popup, show_closer, hide_closer, closer_clicked, minimize_spotify, set_audio_source, audio_source_status, read_clipboard, set_hide_spotify, open_spotify_link, resolve_jam, app_version, check_update, install_update, media_key, set_pinned, show_spotify, spotify_wait, focus_main, set_close_grace, spotify_titles, sonos::sonos_position, sonos::sonos_rooms, speakers::speakers_scan, speakers::speaker_command])
         .build(tauri::generate_context!())
         .expect("error while running Sonquell")
         .run(|_app, event| {
