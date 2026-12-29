@@ -39,6 +39,12 @@ const hadUsedBefore = localStorage.getItem("settings") !== null;
 
 // Shown once after updating. Newest first; add an entry with every release.
 const CHANGELOG = {
+  "0.9.1": [
+    "Fixed: in a short window the cover could grow over the title bar buttons and push the text below out of its panel",
+    "Fixed: closing the queue brings you back to the playlist, album or artist you had open",
+    "Fixed: sharing a podcast copied a link that didn't work",
+    "Party (Jams) has its own tab next to Library. It's still under the three dots too",
+  ],
   "0.9.0": [
     "Three tabs instead of six: Home, Search and Library. Queue is next to the heart, and Party, share and add to playlist are under the three dots",
     "Home: jump back in, your mixes, on repeat, your playlists, forgotten favorites and new music from your artists. Log in again once to turn all of it on (Settings > Account)",
@@ -929,7 +935,7 @@ async function checkClipboard() {
 
 async function shareCurrent() {
   if (!player.item) { toast("Nothing playing to share"); return; }
-  const url = `https://open.spotify.com/track/${player.item.uri.split(":").pop()}`;
+  const url = `https://open.spotify.com/${player.item.uri.split(":").slice(-2).join("/")}`; // track or podcast episode
   try {
     await navigator.clipboard.writeText(url);
     lastClipboard = url; // don't offer our own link back
@@ -2428,7 +2434,7 @@ async function toggleMute() {
 
 // ---------- library list ----------
 // tab is "page" while a playlist, album or artist is open; home is the tab it was opened from
-const view = { tab: "home", home: "home", prev: "home", query: "", kind: "all", tracks: [], src: null, pg: null, page: null, stack: [] };
+const view = { tab: "home", home: "home", prev: "home", query: "", kind: "all", tracks: [], src: null, pg: null, page: null, stack: [], under: null };
 
 function trackRow(track, onClick) {
   const row = document.createElement("div");
@@ -2795,8 +2801,17 @@ function openPage(page) {
   } else { view.stack = [from]; view.home = view.tab; }
   renderPage(page);
 }
+// Back from Queue or Recently played: to the page that was open, or else the tab
+function closeOver() {
+  const u = view.under;
+  if (!u) return switchTab(view.prev);
+  view.home = u.home;
+  view.stack = u.stack;
+  view.under = null;
+  renderPage(u.page, u);
+}
 function goBack() {
-  if (OVER[view.tab]) return switchTab(view.prev);
+  if (OVER[view.tab]) return closeOver();
   const last = view.stack.pop();
   if (last?.page) renderPage(last.page, last);
   else switchTab(view.home, last || {});
@@ -3381,11 +3396,11 @@ async function showTop(page, { scroll = 0 } = {}) {
 }
 
 // ---------- tabs ----------
-// Three tabs. Library holds four lists; Queue, Party and Recently played open over whichever tab you were on.
+// Four tabs. Library holds four lists; Queue and Recently played open over whichever tab you were on.
 const LIB = ["playlists", "liked", "albums", "artists"];
-const OVER = { queue: "Queue", party: "Party", recent: "Recently played" };
+const OVER = { queue: "Queue", recent: "Recently played" };
 let lastLib = LIB.includes(store.get("lib", "")) ? store.get("lib") : "playlists";
-const navOf = (tab) => (tab === "home" || tab === "search" ? tab : LIB.includes(tab) ? "library" : null);
+const navOf = (tab) => (["home", "search", "party"].includes(tab) ? tab : LIB.includes(tab) ? "library" : null);
 function renderNav() {
   const nav = navOf(view.tab === "page" ? view.home : view.tab), all = [...document.querySelectorAll(".tab")];
   all.forEach((b, i) => { b.classList.toggle("active", b.dataset.tab === nav); if (b.dataset.tab === nav) $("tabs").style.setProperty("--n", i); });
@@ -3396,8 +3411,10 @@ function renderNav() {
 function switchTab(tab, opts = {}) {
   if (tab === "page") tab = view.home;
   if (tab === "library") tab = lastLib;
-  // where Back goes from Queue, Party and Recently played
+  // where Back goes from Queue and Recently played
   if (OVER[tab] && !OVER[view.tab] && !(view.tab === "page" && OVER[view.home])) view.prev = view.tab === "page" ? view.home : view.tab;
+  if (!OVER[tab]) view.under = null;
+  else if (view.tab === "page" && !OVER[view.home]) view.under = { page: view.page, stack: view.stack, home: view.home, scroll: $("list").scrollTop, filter: view.src?.filter ? $("filterInput").value : "" };
   if (LIB.includes(tab)) { lastLib = tab; store.set("lib", tab); }
   viewTok++;
   view.tab = view.home = tab;
@@ -3770,7 +3787,7 @@ function bindUI() {
     if (isMine(pl) && pg) removeFromPlaylist(pl, pg, unique(pg.items.filter((t) => sel.has(t.uri))));
   });
   $("btnSelClear").addEventListener("click", clearSel);
-  $("btnQueue").addEventListener("click", () => switchTab(view.tab === "queue" ? view.prev : "queue"));
+  $("btnQueue").addEventListener("click", () => (view.tab === "queue" ? closeOver() : switchTab("queue")));
   $("btnMore").addEventListener("click", (e) => {
     const t = player.item;
     showMenu(e, "", [

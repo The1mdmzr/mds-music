@@ -241,9 +241,9 @@ body.no-frost .panel, body.eco .panel { backdrop-filter: none; -webkit-backdrop-
 .tab { position: relative; z-index: 1; padding: 6px 14px; border-radius: 9px; color: var(--sub); transition: color 0.25s, transform 0.12s; }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--text); }
-/* always a third of the bar, so it can't drift when the window is resized */
+/* always a quarter of the bar, so it can't drift when the window is resized */
 .tab-ind {
-  position: absolute; z-index: 0; top: 4px; left: 4px; height: calc(100% - 8px); width: calc((100% - 8px) / 3);
+  position: absolute; z-index: 0; top: 4px; left: 4px; height: calc(100% - 8px); width: calc((100% - 8px) / 4);
   border-radius: 9px; background: var(--chip);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
   transform: translateX(calc(100% * var(--n, 0)));
@@ -355,7 +355,7 @@ body:not(.mini) .meta .title:hover, body:not(.mini) .meta .artist:hover { text-d
 .stage { display: flex; align-items: center; justify-content: center; gap: 18px; width: 100%; }
 .cover-wrap, .viz-card {
   position: relative;
-  width: min(40vh, calc((100% - 18px) / 2), 320px);
+  width: min(40vh, calc(100vh - 390px), calc((100% - 18px) / 2), 320px); /* the second one keeps it inside a short window */
   aspect-ratio: 1;
   flex: none;
 }
@@ -380,7 +380,7 @@ body[data-theme="frost"] .viz-card { background: linear-gradient(160deg, color-m
 body[data-theme="xmb"] .viz-card { background: rgba(0, 0, 0, 0.18); }
 .viz-card canvas { width: 100%; height: 100%; display: block; }
 body.no-viz .viz-card { display: none; }
-body.no-viz .cover-wrap { width: min(44vh, 100%, 340px); }
+body.no-viz .cover-wrap { width: min(44vh, calc(100vh - 390px), 100%, 340px); }
 
 .meta { text-align: center; margin-top: 22px; max-width: 100%; }
 .title { font-size: 21px; font-weight: var(--title-weight); text-shadow: var(--title-glow); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -536,7 +536,7 @@ body.viz-full .bg { animation: none; }
 
 /* ---------- lyrics ---------- */
 .lyrics {
-  width: 100%; height: min(40vh, 320px); position: relative;
+  width: 100%; height: min(40vh, calc(100vh - 385px), 320px); position: relative;
   -webkit-mask-image: linear-gradient(180deg, transparent, #000 18%, #000 82%, transparent);
   mask-image: linear-gradient(180deg, transparent, #000 18%, #000 82%, transparent);
   animation: fadeUp 0.45s var(--ease);
@@ -926,10 +926,9 @@ body.mini-bar .cover.empty { border-radius: 7px; }
 .splash.out { opacity: 0; pointer-events: none; }
 .splash svg { display: block; width: 100% !important; height: 100% !important; fill: initial; stroke: initial; }
 
-/* narrow window: keep all six tabs inside the bar (icons only) */
+/* narrow window: the four tabs show names only */
 .library { container-type: inline-size; }
-@container (max-width: 340px) {
-}
+@container (max-width: 330px) { .tab svg { display: none; } }
 
 /* ---------- user agreement ---------- */
 #termsModal { z-index: 150; }
@@ -1035,3 +1034,5 @@ body:not(.mini) .volume { position: relative; }
 .volume .vol-pct { position: absolute; left: calc(100% + 8px); opacity: 0; transition: opacity 0.2s; }
 .volume:hover .vol-pct, .volume:focus-within .vol-pct { opacity: 1; }
 #btnLike.mini-btn svg { width: 17px; height: 17px; }
+/* the square mini player's buttons sit on the cover, so they're always white on dark */
+body.mini-square .ctrl.main { color: #fff; }
